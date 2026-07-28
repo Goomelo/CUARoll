@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a reproducible CUARoll defect
+title: "[Bug]: "
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the observed and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Include commands and a minimal, redacted trace when possible.
+    validations:
+      required: true
+  - type: dropdown
+    id: failure-domain
+    attributes:
+      label: Suspected failure domain
+      options:
+        - policy
+        - environment
+        - executor
+        - model_service
+        - parser
+        - verifier
+        - runtime
+        - unknown
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Python, OS, model, adapter, and CUARoll version.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: I removed credentials, cookies, personal data, and private screenshots.
+          required: true

@@ -1,0 +1,66 @@
+{
+  "$defs": {
+    "EventKind": {
+      "enum": [
+        "episode_started",
+        "environment_acquired",
+        "environment_reset",
+        "health_checked",
+        "observation_captured",
+        "policy_requested",
+        "policy_responded",
+        "action_parsed",
+        "action_executed",
+        "verifier_ran",
+        "episode_terminated",
+        "trainability_decided",
+        "trajectory_finalized",
+        "error"
+      ],
+      "title": "EventKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "title": "Event Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/EventKind"
+    },
+    "payload": {
+      "additionalProperties": true,
+      "title": "Payload",
+      "type": "object"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sequence": {
+      "minimum": 0,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "trajectory_id": {
+      "title": "Trajectory Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "sequence",
+    "trajectory_id",
+    "kind"
+  ],
+  "title": "EventEnvelope",
+  "type": "object"
+}
