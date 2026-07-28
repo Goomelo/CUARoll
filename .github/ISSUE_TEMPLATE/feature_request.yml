@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a scoped runtime, schema, adapter, or benchmark improvement
+title: "[Feature]: "
+labels: ["type:feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What CUA trajectory or runtime problem is not currently solved?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed boundary
+      description: State what CUARoll should own and what remains in upstream systems.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Acceptance evidence
+      description: Describe tests, metrics, or trace evidence that would prove success.
+    validations:
+      required: true

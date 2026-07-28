@@ -1,0 +1,387 @@
+{
+  "$defs": {
+    "Click": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": "left",
+          "enum": [
+            "left",
+            "middle",
+            "right"
+          ],
+          "title": "Button",
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "type": {
+          "const": "click",
+          "default": "click",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "title": "Click",
+      "type": "object"
+    },
+    "CoordinateSpace": {
+      "enum": [
+        "normalized",
+        "model_pixels",
+        "logical_pixels",
+        "physical_pixels"
+      ],
+      "title": "CoordinateSpace",
+      "type": "string"
+    },
+    "DoubleClick": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": "left",
+          "enum": [
+            "left",
+            "middle",
+            "right"
+          ],
+          "title": "Button",
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "type": {
+          "const": "double_click",
+          "default": "double_click",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "title": "DoubleClick",
+      "type": "object"
+    },
+    "Drag": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": "left",
+          "enum": [
+            "left",
+            "middle",
+            "right"
+          ],
+          "title": "Button",
+          "type": "string"
+        },
+        "duration_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration S"
+        },
+        "end": {
+          "$ref": "#/$defs/Point"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "const": "drag",
+          "default": "drag",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "end"
+      ],
+      "title": "Drag",
+      "type": "object"
+    },
+    "Finish": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "type": {
+          "const": "finish",
+          "default": "finish",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "Finish",
+      "type": "object"
+    },
+    "Hotkey": {
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Keys",
+          "type": "array"
+        },
+        "type": {
+          "const": "hotkey",
+          "default": "hotkey",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "title": "Hotkey",
+      "type": "object"
+    },
+    "KeyPress": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "presses": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Presses",
+          "type": "integer"
+        },
+        "type": {
+          "const": "key_press",
+          "default": "key_press",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "KeyPress",
+      "type": "object"
+    },
+    "Move": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration S"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "type": {
+          "const": "move",
+          "default": "move",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "title": "Move",
+      "type": "object"
+    },
+    "Point": {
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "$ref": "#/$defs/CoordinateSpace",
+          "default": "model_pixels"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "Point",
+      "type": "object"
+    },
+    "Scroll": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "title": "Delta",
+          "type": "number"
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "const": "scroll",
+          "default": "scroll",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "delta"
+      ],
+      "title": "Scroll",
+      "type": "object"
+    },
+    "TypeText": {
+      "additionalProperties": false,
+      "properties": {
+        "interval_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interval S"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "type": {
+          "const": "type_text",
+          "default": "type_text",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TypeText",
+      "type": "object"
+    },
+    "Wait": {
+      "additionalProperties": false,
+      "properties": {
+        "seconds": {
+          "minimum": 0,
+          "title": "Seconds",
+          "type": "number"
+        },
+        "type": {
+          "const": "wait",
+          "default": "wait",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seconds"
+      ],
+      "title": "Wait",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "click": "#/$defs/Click",
+      "double_click": "#/$defs/DoubleClick",
+      "drag": "#/$defs/Drag",
+      "finish": "#/$defs/Finish",
+      "hotkey": "#/$defs/Hotkey",
+      "key_press": "#/$defs/KeyPress",
+      "move": "#/$defs/Move",
+      "scroll": "#/$defs/Scroll",
+      "type_text": "#/$defs/TypeText",
+      "wait": "#/$defs/Wait"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Click"
+    },
+    {
+      "$ref": "#/$defs/DoubleClick"
+    },
+    {
+      "$ref": "#/$defs/Move"
+    },
+    {
+      "$ref": "#/$defs/Drag"
+    },
+    {
+      "$ref": "#/$defs/Scroll"
+    },
+    {
+      "$ref": "#/$defs/TypeText"
+    },
+    {
+      "$ref": "#/$defs/KeyPress"
+    },
+    {
+      "$ref": "#/$defs/Hotkey"
+    },
+    {
+      "$ref": "#/$defs/Wait"
+    },
+    {
+      "$ref": "#/$defs/Finish"
+    }
+  ]
+}

@@ -1,0 +1,1523 @@
+{
+  "$defs": {
+    "ArtifactManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "title": "Artifacts",
+          "type": "array"
+        }
+      },
+      "title": "ArtifactManifest",
+      "type": "object"
+    },
+    "ArtifactRef": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "media_type": {
+          "title": "Media Type",
+          "type": "string"
+        },
+        "redacted": {
+          "default": false,
+          "title": "Redacted",
+          "type": "boolean"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "uri": {
+          "title": "Uri",
+          "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "required": [
+        "sha256",
+        "uri",
+        "media_type",
+        "size_bytes"
+      ],
+      "title": "ArtifactRef",
+      "type": "object"
+    },
+    "Click": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": "left",
+          "enum": [
+            "left",
+            "middle",
+            "right"
+          ],
+          "title": "Button",
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "type": {
+          "const": "click",
+          "default": "click",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "title": "Click",
+      "type": "object"
+    },
+    "CoordinateSpace": {
+      "enum": [
+        "normalized",
+        "model_pixels",
+        "logical_pixels",
+        "physical_pixels"
+      ],
+      "title": "CoordinateSpace",
+      "type": "string"
+    },
+    "CoordinateTransform": {
+      "additionalProperties": false,
+      "properties": {
+        "dpi_scale": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dpi Scale"
+        },
+        "offset_x": {
+          "default": 0.0,
+          "title": "Offset X",
+          "type": "number"
+        },
+        "offset_y": {
+          "default": 0.0,
+          "title": "Offset Y",
+          "type": "number"
+        },
+        "scale_x": {
+          "default": 1.0,
+          "title": "Scale X",
+          "type": "number"
+        },
+        "scale_y": {
+          "default": 1.0,
+          "title": "Scale Y",
+          "type": "number"
+        },
+        "source": {
+          "$ref": "#/$defs/CoordinateSpace"
+        },
+        "source_height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Height"
+        },
+        "source_width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Width"
+        },
+        "target": {
+          "$ref": "#/$defs/CoordinateSpace"
+        },
+        "target_height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Height"
+        },
+        "target_width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Width"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "title": "CoordinateTransform",
+      "type": "object"
+    },
+    "DoubleClick": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": "left",
+          "enum": [
+            "left",
+            "middle",
+            "right"
+          ],
+          "title": "Button",
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "type": {
+          "const": "double_click",
+          "default": "double_click",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "title": "DoubleClick",
+      "type": "object"
+    },
+    "Drag": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": "left",
+          "enum": [
+            "left",
+            "middle",
+            "right"
+          ],
+          "title": "Button",
+          "type": "string"
+        },
+        "duration_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration S"
+        },
+        "end": {
+          "$ref": "#/$defs/Point"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "const": "drag",
+          "default": "drag",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "end"
+      ],
+      "title": "Drag",
+      "type": "object"
+    },
+    "EnvironmentSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "title": "Adapter",
+          "type": "string"
+        },
+        "configuration_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Configuration Hash"
+        },
+        "environment_id": {
+          "title": "Environment Id",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshot"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        }
+      },
+      "required": [
+        "environment_id",
+        "adapter",
+        "platform"
+      ],
+      "title": "EnvironmentSpec",
+      "type": "object"
+    },
+    "ExecutionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "title": "Accepted",
+          "type": "boolean"
+        },
+        "coordinate_transforms": {
+          "items": {
+            "$ref": "#/$defs/CoordinateTransform"
+          },
+          "title": "Coordinate Transforms",
+          "type": "array"
+        },
+        "dry_run": {
+          "default": true,
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "executed_events": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Executed Events",
+          "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "latency_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Latency Ms",
+          "type": "number"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "title": "ExecutionResult",
+      "type": "object"
+    },
+    "FailureDomain": {
+      "enum": [
+        "policy",
+        "environment",
+        "executor",
+        "model_service",
+        "parser",
+        "verifier",
+        "runtime"
+      ],
+      "title": "FailureDomain",
+      "type": "string"
+    },
+    "FailureEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "details": {
+          "additionalProperties": true,
+          "title": "Details",
+          "type": "object"
+        },
+        "domain": {
+          "$ref": "#/$defs/FailureDomain"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "retriable": {
+          "default": false,
+          "title": "Retriable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "domain",
+        "code",
+        "message"
+      ],
+      "title": "FailureEvidence",
+      "type": "object"
+    },
+    "Finish": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "type": {
+          "const": "finish",
+          "default": "finish",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "Finish",
+      "type": "object"
+    },
+    "HealthEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "details": {
+          "additionalProperties": true,
+          "title": "Details",
+          "type": "object"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "probe": {
+          "title": "Probe",
+          "type": "string"
+        }
+      },
+      "required": [
+        "probe",
+        "ok"
+      ],
+      "title": "HealthEvidence",
+      "type": "object"
+    },
+    "HealthReport": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "format": "date-time",
+          "title": "Checked At",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/HealthEvidence"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/HealthStatus"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "HealthReport",
+      "type": "object"
+    },
+    "HealthStatus": {
+      "enum": [
+        "healthy",
+        "degraded",
+        "unhealthy",
+        "unknown"
+      ],
+      "title": "HealthStatus",
+      "type": "string"
+    },
+    "Hotkey": {
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Keys",
+          "type": "array"
+        },
+        "type": {
+          "const": "hotkey",
+          "default": "hotkey",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "title": "Hotkey",
+      "type": "object"
+    },
+    "KeyPress": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "presses": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Presses",
+          "type": "integer"
+        },
+        "type": {
+          "const": "key_press",
+          "default": "key_press",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "KeyPress",
+      "type": "object"
+    },
+    "Move": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration S"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "type": {
+          "const": "move",
+          "default": "move",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "title": "Move",
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "active_window": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Window"
+        },
+        "captured_at": {
+          "format": "date-time",
+          "title": "Captured At",
+          "type": "string"
+        },
+        "environment_state_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Environment State Hash"
+        },
+        "observation_id": {
+          "title": "Observation Id",
+          "type": "string"
+        },
+        "screenshot": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "structured_state": {
+          "additionalProperties": true,
+          "title": "Structured State",
+          "type": "object"
+        }
+      },
+      "required": [
+        "screenshot"
+      ],
+      "title": "Observation",
+      "type": "object"
+    },
+    "Point": {
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "$ref": "#/$defs/CoordinateSpace",
+          "default": "model_pixels"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "Point",
+      "type": "object"
+    },
+    "PolicyRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "image_refs": {
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "title": "Image Refs",
+          "type": "array"
+        },
+        "max_tokens": {
+          "default": 1024,
+          "minimum": 1,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "system_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "System Prompt"
+        },
+        "temperature": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "user_prompt": {
+          "title": "User Prompt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "user_prompt"
+      ],
+      "title": "PolicyRequest",
+      "type": "object"
+    },
+    "PolicyResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "finish_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finish Reason"
+        },
+        "latency_ms": {
+          "minimum": 0,
+          "title": "Latency Ms",
+          "type": "number"
+        },
+        "provider_metadata": {
+          "additionalProperties": true,
+          "title": "Provider Metadata",
+          "type": "object"
+        },
+        "raw_text": {
+          "title": "Raw Text",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "response_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Response Id"
+        },
+        "usage": {
+          "$ref": "#/$defs/TokenUsage"
+        }
+      },
+      "required": [
+        "request_id",
+        "raw_text",
+        "latency_ms"
+      ],
+      "title": "PolicyResponse",
+      "type": "object"
+    },
+    "PolicySpec": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "default": "openai-compatible",
+          "title": "Backend",
+          "type": "string"
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "parser_version": {
+          "default": "opencua-v1",
+          "title": "Parser Version",
+          "type": "string"
+        },
+        "policy_id": {
+          "title": "Policy Id",
+          "type": "string"
+        },
+        "prompt_version": {
+          "default": "opencua-v1",
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "sampling": {
+          "additionalProperties": true,
+          "title": "Sampling",
+          "type": "object"
+        }
+      },
+      "required": [
+        "policy_id",
+        "model"
+      ],
+      "title": "PolicySpec",
+      "type": "object"
+    },
+    "RewardResult": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": "Components",
+          "type": "object"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "execution_valid": {
+          "title": "Execution Valid",
+          "type": "boolean"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score"
+        },
+        "verifier_id": {
+          "title": "Verifier Id",
+          "type": "string"
+        },
+        "verifier_version": {
+          "title": "Verifier Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_valid",
+        "verifier_id",
+        "verifier_version"
+      ],
+      "title": "RewardResult",
+      "type": "object"
+    },
+    "Scroll": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "title": "Delta",
+          "type": "number"
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "type": {
+          "const": "scroll",
+          "default": "scroll",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "delta"
+      ],
+      "title": "Scroll",
+      "type": "object"
+    },
+    "StepTiming": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Capture Ms",
+          "type": "number"
+        },
+        "execute_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Execute Ms",
+          "type": "number"
+        },
+        "model_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Model Ms",
+          "type": "number"
+        },
+        "parse_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Parse Ms",
+          "type": "number"
+        },
+        "preprocess_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Preprocess Ms",
+          "type": "number"
+        },
+        "queue_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Queue Ms",
+          "type": "number"
+        },
+        "stabilize_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Stabilize Ms",
+          "type": "number"
+        }
+      },
+      "title": "StepTiming",
+      "type": "object"
+    },
+    "StepTrace": {
+      "additionalProperties": false,
+      "properties": {
+        "execution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecutionResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "health_after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HealthReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "health_before": {
+          "$ref": "#/$defs/HealthReport"
+        },
+        "observation": {
+          "$ref": "#/$defs/Observation"
+        },
+        "parsed_action": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "click": "#/$defs/Click",
+                  "double_click": "#/$defs/DoubleClick",
+                  "drag": "#/$defs/Drag",
+                  "finish": "#/$defs/Finish",
+                  "hotkey": "#/$defs/Hotkey",
+                  "key_press": "#/$defs/KeyPress",
+                  "move": "#/$defs/Move",
+                  "scroll": "#/$defs/Scroll",
+                  "type_text": "#/$defs/TypeText",
+                  "wait": "#/$defs/Wait"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Click"
+                },
+                {
+                  "$ref": "#/$defs/DoubleClick"
+                },
+                {
+                  "$ref": "#/$defs/Move"
+                },
+                {
+                  "$ref": "#/$defs/Drag"
+                },
+                {
+                  "$ref": "#/$defs/Scroll"
+                },
+                {
+                  "$ref": "#/$defs/TypeText"
+                },
+                {
+                  "$ref": "#/$defs/KeyPress"
+                },
+                {
+                  "$ref": "#/$defs/Hotkey"
+                },
+                {
+                  "$ref": "#/$defs/Wait"
+                },
+                {
+                  "$ref": "#/$defs/Finish"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parsed Action"
+        },
+        "policy_request": {
+          "$ref": "#/$defs/PolicyRequest"
+        },
+        "policy_response": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyResponse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "step_id": {
+          "minimum": 0,
+          "title": "Step Id",
+          "type": "integer"
+        },
+        "timing": {
+          "$ref": "#/$defs/StepTiming"
+        }
+      },
+      "required": [
+        "step_id",
+        "observation",
+        "policy_request",
+        "health_before"
+      ],
+      "title": "StepTrace",
+      "type": "object"
+    },
+    "TaskSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "instruction": {
+          "title": "Instruction",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "source": {
+          "default": "local",
+          "title": "Source",
+          "type": "string"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "instruction"
+      ],
+      "title": "TaskSpec",
+      "type": "object"
+    },
+    "Termination": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/TerminationKind"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "step_id": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step Id"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "title": "Termination",
+      "type": "object"
+    },
+    "TerminationKind": {
+      "enum": [
+        "success",
+        "completed",
+        "policy_failure",
+        "system_failure",
+        "budget_exhausted",
+        "cancelled"
+      ],
+      "title": "TerminationKind",
+      "type": "string"
+    },
+    "TokenUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "completion_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completion Tokens"
+        },
+        "prompt_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt Tokens"
+        },
+        "total_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Tokens"
+        }
+      },
+      "title": "TokenUsage",
+      "type": "object"
+    },
+    "TrainabilityDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "policy_failure": {
+          "default": false,
+          "title": "Policy Failure",
+          "type": "boolean"
+        },
+        "purposes": {
+          "items": {
+            "$ref": "#/$defs/TrainingPurpose"
+          },
+          "title": "Purposes",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "system_failure": {
+          "default": false,
+          "title": "System Failure",
+          "type": "boolean"
+        },
+        "trainable": {
+          "title": "Trainable",
+          "type": "boolean"
+        },
+        "verifier_valid": {
+          "default": false,
+          "title": "Verifier Valid",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trainable"
+      ],
+      "title": "TrainabilityDecision",
+      "type": "object"
+    },
+    "TrainingPurpose": {
+      "enum": [
+        "sft",
+        "preference",
+        "offline_rl",
+        "online_rl"
+      ],
+      "title": "TrainingPurpose",
+      "type": "string"
+    },
+    "TypeText": {
+      "additionalProperties": false,
+      "properties": {
+        "interval_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interval S"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "type": {
+          "const": "type_text",
+          "default": "type_text",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TypeText",
+      "type": "object"
+    },
+    "Wait": {
+      "additionalProperties": false,
+      "properties": {
+        "seconds": {
+          "minimum": 0,
+          "title": "Seconds",
+          "type": "number"
+        },
+        "type": {
+          "const": "wait",
+          "default": "wait",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seconds"
+      ],
+      "title": "Wait",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "artifact_manifest": {
+      "$ref": "#/$defs/ArtifactManifest"
+    },
+    "config_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Config Hash"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "environment": {
+      "$ref": "#/$defs/EnvironmentSpec"
+    },
+    "finalized_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finalized At"
+    },
+    "git_commit": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Git Commit"
+    },
+    "policy": {
+      "$ref": "#/$defs/PolicySpec"
+    },
+    "reward": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RewardResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/StepTrace"
+      },
+      "title": "Steps",
+      "type": "array"
+    },
+    "system_health": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HealthReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "task": {
+      "$ref": "#/$defs/TaskSpec"
+    },
+    "termination": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Termination"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "trainability": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TrainabilityDecision"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "trajectory_id": {
+      "title": "Trajectory Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task",
+    "environment",
+    "policy"
+  ],
+  "title": "CUATrajectory",
+  "type": "object"
+}
