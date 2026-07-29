@@ -8,11 +8,26 @@ All notable changes are documented here.
 
 - Versioned task, action, observation, reward, health, event, and trajectory
   contracts.
-- Crash-tolerant JSONL event recording and SHA-256 artifact storage.
+- Recoverable JSONL tail handling, cross-process recording locks, atomic
+  materialization, and SHA-256 artifact storage.
 - Secret redaction for persisted event payloads.
 - Safe OpenCUA/PyAutoGUI-style action parsing without `eval`.
 - OpenAI-compatible multimodal policy client.
 - Dry-run static screenshot environment and offline verifier.
-- Deterministic trainability gate separating policy and system failures.
+- Explicit reward outcomes and purpose-specific trajectory admission.
+- Evidence checks covering real execution, request/response identity, health,
+  artifacts, verifier validity, and outcome consistency.
+- Separate policy-output and parser-runtime failure attribution.
+- Primary termination outcomes plus non-overwriting secondary incidents.
+- Preflight, per-step, final, and summarized environment health.
+- Event-to-trajectory projection and semantic trace validation.
 - Offline rollout, trace validation, and schema export CLI commands.
 - JSON Schema contracts, unit tests, type checks, linting, and GitHub CI.
+
+### Changed
+
+- Replaced the ambiguous `trainable + purposes` decision with one admission
+  result and reason set per purpose.
+- Restricted dry-run static screenshot trajectories to analysis.
+- Replaced `score > 0` success inference with verifier-declared outcomes.
+- Shifted tests from happy paths toward invariant and fault injection coverage.

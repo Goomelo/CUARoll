@@ -6,6 +6,7 @@ import ast
 import re
 from typing import Any, Literal, cast
 
+from cuaroll.core.errors import PolicyOutputError
 from cuaroll.schema import (
     Action,
     Click,
@@ -25,7 +26,7 @@ from cuaroll.schema import (
 )
 
 
-class ActionParseError(ValueError):
+class ActionParseError(PolicyOutputError):
     """Raised when a model response does not contain a supported action."""
 
 

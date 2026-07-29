@@ -8,26 +8,40 @@ from pathlib import Path
 from PIL import Image
 
 from cuaroll.adapters.env import StaticScreenshotEnvironment
-from cuaroll.adapters.models.opencua import OpenCUAActionParser, OpenCUAPromptBuilder
+from cuaroll.adapters.models.opencua import (
+    ActionParseError,
+    OpenCUAActionParser,
+    OpenCUAPromptBuilder,
+)
 from cuaroll.adapters.verifier import OfflineVerifier
 from cuaroll.core import EpisodeRunner
 from cuaroll.schema import (
-    Click,
+    CUATrajectory,
+    ExecutionResult,
     FailureDomain,
+    FailureEvidence,
+    HealthReport,
+    HealthStatus,
     PolicyRequest,
     PolicyResponse,
     PolicySpec,
+    RewardOutcome,
+    RewardResult,
     TaskSpec,
     TerminationKind,
+    TrainingPurpose,
 )
 from cuaroll.trace import EventRecorder, LocalArtifactStore, validate_run
 
 
 class FakePolicy:
+    def __init__(self, raw_text: str = "Action: click(10, 20)") -> None:
+        self.raw_text = raw_text
+
     async def generate(self, request: PolicyRequest) -> PolicyResponse:
         return PolicyResponse(
             request_id=request.request_id,
-            raw_text="Action: click(10, 20)",
+            raw_text=self.raw_text,
             latency_ms=2,
         )
 
@@ -38,76 +52,364 @@ class FailingPolicy:
         raise TimeoutError("model server timed out")
 
 
+class CancellablePolicy:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    async def generate(self, request: PolicyRequest) -> PolicyResponse:
+        self.started.set()
+        await asyncio.sleep(60)
+        return PolicyResponse(
+            request_id=request.request_id,
+            raw_text="Action: click(10, 20)",
+            latency_ms=1,
+        )
+
+
+class PolicyFailureParser:
+    def parse(self, response: PolicyResponse, observation: object) -> object:
+        del response, observation
+        raise ActionParseError("model emitted an unsupported action")
+
+
+class BuggyParser:
+    def parse(self, response: PolicyResponse, observation: object) -> object:
+        del response, observation
+        raise TypeError("internal parser bug")
+
+
+class PartialVerifier:
+    async def evaluate(self, task: TaskSpec, handle: object) -> RewardResult:
+        del task, handle
+        return RewardResult(
+            execution_valid=True,
+            score=0.5,
+            outcome=RewardOutcome.PARTIAL,
+            verifier_id="partial",
+            verifier_version="1",
+        )
+
+
+class SuccessVerifier:
+    async def evaluate(self, task: TaskSpec, handle: object) -> RewardResult:
+        del task, handle
+        return RewardResult(
+            execution_valid=True,
+            score=1,
+            outcome=RewardOutcome.SUCCESS,
+            verifier_id="success",
+            verifier_version="1",
+        )
+
+
+class LiveStaticEnvironment(StaticScreenshotEnvironment):
+    async def execute(self, handle: object, action: object) -> ExecutionResult:
+        del handle
+        return ExecutionResult(
+            accepted=True,
+            dry_run=False,
+            executed_events=[{"action": repr(action)}],
+            latency_ms=1,
+        )
+
+
+class RejectedEnvironment(StaticScreenshotEnvironment):
+    async def execute(self, handle: object, action: object) -> ExecutionResult:
+        del handle, action
+        return ExecutionResult(
+            accepted=False,
+            dry_run=False,
+            failure=FailureEvidence(
+                domain=FailureDomain.EXECUTOR,
+                code="executor_rejected",
+                message="injection was refused",
+            ),
+        )
+
+
+class ReleaseFailEnvironment(LiveStaticEnvironment):
+    async def release(self, handle: object) -> None:
+        del handle
+        raise RuntimeError("release failed")
+
+
+class CancellableReleaseEnvironment(StaticScreenshotEnvironment):
+    def __init__(self, image_path: Path, artifact_store: LocalArtifactStore) -> None:
+        super().__init__(image_path, artifact_store)
+        self.release_started = asyncio.Event()
+
+    async def release(self, handle: object) -> None:
+        del handle
+        self.release_started.set()
+        await asyncio.sleep(60)
+
+
+class DegradedFinalEnvironment(StaticScreenshotEnvironment):
+    def __init__(self, image_path: Path, artifact_store: LocalArtifactStore) -> None:
+        super().__init__(image_path, artifact_store)
+        self.health_calls = 0
+
+    async def health(self, handle: object) -> HealthReport:
+        del handle
+        self.health_calls += 1
+        status = (
+            HealthStatus.DEGRADED
+            if self.health_calls >= 4
+            else HealthStatus.HEALTHY
+        )
+        return HealthReport(status=status)
+
+
 class RunnerTests(unittest.TestCase):
-    def test_offline_runner_produces_complete_valid_trace(self) -> None:
+    def _fixture(
+        self,
+        directory: str,
+        environment_type: type[StaticScreenshotEnvironment] = StaticScreenshotEnvironment,
+    ) -> tuple[Path, StaticScreenshotEnvironment]:
+        tmp_path = Path(directory)
+        image_path = tmp_path / "screen.png"
+        Image.new("RGB", (100, 80), color="white").save(image_path)
+        run_root = tmp_path / "run"
+        store = LocalArtifactStore(run_root)
+        return run_root, environment_type(image_path, store)
+
+    @staticmethod
+    def _run(
+        run_root: Path,
+        environment: StaticScreenshotEnvironment,
+        *,
+        policy_backend: object | None = None,
+        action_parser: object | None = None,
+        verifier: object | None = None,
+        trajectory_id: str = "traj_test",
+    ) -> CUATrajectory:
+        runner = EpisodeRunner(
+            environment=environment,
+            policy_backend=policy_backend or FakePolicy(),
+            prompt_builder=OpenCUAPromptBuilder(model="fake"),
+            action_parser=action_parser or OpenCUAActionParser(),
+            verifier=verifier or OfflineVerifier(),
+            max_steps=1,
+        )
+        return asyncio.run(
+            runner.run(
+                task=TaskSpec(task_id="task", instruction="click"),
+                policy=PolicySpec(policy_id="fake", model="fake"),
+                recorder=EventRecorder(run_root, trajectory_id),
+            )
+        )
+
+    def test_offline_runner_produces_analysis_only_valid_trace(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            tmp_path = Path(directory)
-            image_path = tmp_path / "screen.png"
-            Image.new("RGB", (100, 80), color="white").save(image_path)
-            run_root = tmp_path / "run"
-            store = LocalArtifactStore(run_root)
-            environment = StaticScreenshotEnvironment(image_path, store)
+            run_root, environment = self._fixture(directory)
+
+            trajectory = self._run(run_root, environment)
+
+            self.assertEqual(len(trajectory.steps), 1)
+            assert trajectory.trainability is not None
+            self.assertFalse(trajectory.trainability.trainable)
+            self.assertTrue(
+                trajectory.trainability.for_purpose(TrainingPurpose.ANALYSIS).admitted
+            )
+            self.assertIn(
+                "step_0_execution_is_dry_run",
+                trajectory.trainability.reasons,
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_model_service_failure_is_system_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory)
+
+            trajectory = self._run(
+                run_root,
+                environment,
+                policy_backend=FailingPolicy(),
+                trajectory_id="traj_failure",
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(trajectory.termination.kind, TerminationKind.SYSTEM_FAILURE)
+            self.assertEqual(
+                trajectory.termination.failure.domain,
+                FailureDomain.MODEL_SERVICE,
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_policy_output_error_and_parser_bug_are_distinguished(self) -> None:
+        cases = (
+            (PolicyFailureParser(), TerminationKind.POLICY_FAILURE, FailureDomain.POLICY),
+            (BuggyParser(), TerminationKind.SYSTEM_FAILURE, FailureDomain.PARSER),
+        )
+        for parser, termination_kind, failure_domain in cases:
+            with (
+                self.subTest(parser=type(parser).__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                run_root, environment = self._fixture(directory)
+                trajectory = self._run(
+                    run_root,
+                    environment,
+                    action_parser=parser,
+                )
+
+                assert trajectory.termination is not None
+                assert trajectory.termination.failure is not None
+                self.assertEqual(trajectory.termination.kind, termination_kind)
+                self.assertEqual(
+                    trajectory.termination.failure.domain,
+                    failure_domain,
+                )
+                self.assertTrue(validate_run(run_root).valid)
+
+    def test_executor_rejection_is_system_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory, RejectedEnvironment)
+
+            trajectory = self._run(run_root, environment)
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(trajectory.termination.kind, TerminationKind.SYSTEM_FAILURE)
+            self.assertEqual(trajectory.termination.failure.domain, FailureDomain.EXECUTOR)
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_partial_reward_does_not_become_success_or_sft(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory)
+
+            trajectory = self._run(
+                run_root,
+                environment,
+                verifier=PartialVerifier(),
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.reward is not None
+            assert trajectory.trainability is not None
+            self.assertEqual(trajectory.reward.outcome, RewardOutcome.PARTIAL)
+            self.assertNotEqual(trajectory.termination.kind, TerminationKind.SUCCESS)
+            self.assertFalse(
+                trajectory.trainability.for_purpose(TrainingPurpose.SFT).admitted
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_release_failure_preserves_primary_success_and_blocks_training(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory, ReleaseFailEnvironment)
+
+            trajectory = self._run(
+                run_root,
+                environment,
+                verifier=SuccessVerifier(),
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.trainability is not None
+            self.assertEqual(trajectory.termination.kind, TerminationKind.SUCCESS)
+            self.assertIn(
+                "environment_release_failed",
+                [incident.code for incident in trajectory.incidents],
+            )
+            self.assertFalse(trajectory.trainability.trainable)
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_final_health_degradation_is_recorded_and_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory, DegradedFinalEnvironment)
+
+            trajectory = self._run(run_root, environment)
+
+            assert trajectory.final_health is not None
+            assert trajectory.health_summary is not None
+            assert trajectory.termination is not None
+            self.assertEqual(trajectory.final_health.status, HealthStatus.DEGRADED)
+            self.assertFalse(trajectory.health_summary.all_required_checks_healthy)
+            self.assertEqual(trajectory.termination.kind, TerminationKind.SYSTEM_FAILURE)
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_cancellation_finalizes_a_complete_trace_before_reraising(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory)
+            policy = CancellablePolicy()
             runner = EpisodeRunner(
                 environment=environment,
+                policy_backend=policy,
+                prompt_builder=OpenCUAPromptBuilder(model="fake"),
+                action_parser=OpenCUAActionParser(),
+                verifier=OfflineVerifier(),
+                max_steps=1,
+            )
+
+            async def cancel_during_generation() -> None:
+                run_task = asyncio.create_task(
+                    runner.run(
+                        task=TaskSpec(task_id="task", instruction="click"),
+                        policy=PolicySpec(policy_id="fake", model="fake"),
+                        recorder=EventRecorder(run_root, "traj_cancelled"),
+                    )
+                )
+                await policy.started.wait()
+                run_task.cancel()
+                await run_task
+
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(cancel_during_generation())
+
+            trajectory = CUATrajectory.model_validate_json(
+                (run_root / "trajectories" / "traj_cancelled.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            assert trajectory.termination is not None
+            self.assertEqual(trajectory.termination.kind, TerminationKind.CANCELLED)
+            validation = validate_run(run_root)
+            self.assertTrue(validation.valid, validation.errors)
+
+    def test_cancellation_during_release_is_an_incident_and_trace_is_finalized(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, base_environment = self._fixture(
+                directory,
+                CancellableReleaseEnvironment,
+            )
+            assert isinstance(base_environment, CancellableReleaseEnvironment)
+            runner = EpisodeRunner(
+                environment=base_environment,
                 policy_backend=FakePolicy(),
                 prompt_builder=OpenCUAPromptBuilder(model="fake"),
                 action_parser=OpenCUAActionParser(),
                 verifier=OfflineVerifier(),
                 max_steps=1,
             )
-            recorder = EventRecorder(run_root, "traj_test")
 
-            trajectory = asyncio.run(
-                runner.run(
-                    task=TaskSpec(task_id="task", instruction="click"),
-                    policy=PolicySpec(policy_id="fake", model="fake"),
-                    recorder=recorder,
+            async def cancel_during_release() -> None:
+                run_task = asyncio.create_task(
+                    runner.run(
+                        task=TaskSpec(task_id="task", instruction="click"),
+                        policy=PolicySpec(policy_id="fake", model="fake"),
+                        recorder=EventRecorder(run_root, "traj_release_cancelled"),
+                    )
                 )
-            )
+                await base_environment.release_started.wait()
+                run_task.cancel()
+                await run_task
 
-            self.assertEqual(len(trajectory.steps), 1)
-            self.assertIsInstance(trajectory.steps[0].parsed_action, Click)
-            self.assertIsNotNone(trajectory.trainability)
-            assert trajectory.trainability is not None
-            self.assertFalse(trajectory.trainability.trainable)
-            result = validate_run(run_root)
-            self.assertTrue(result.valid, result.errors)
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(cancel_during_release())
 
-    def test_model_service_failure_is_not_trainable(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            tmp_path = Path(directory)
-            image_path = tmp_path / "screen.png"
-            Image.new("RGB", (100, 80), color="white").save(image_path)
-            run_root = tmp_path / "run"
-            store = LocalArtifactStore(run_root)
-            environment = StaticScreenshotEnvironment(image_path, store)
-            runner = EpisodeRunner(
-                environment=environment,
-                policy_backend=FailingPolicy(),
-                prompt_builder=OpenCUAPromptBuilder(model="fake"),
-                action_parser=OpenCUAActionParser(),
-                verifier=OfflineVerifier(),
-                max_steps=1,
+            trajectory = CUATrajectory.model_validate_json(
+                (
+                    run_root
+                    / "trajectories"
+                    / "traj_release_cancelled.json"
+                ).read_text(encoding="utf-8")
             )
-
-            trajectory = asyncio.run(
-                runner.run(
-                    task=TaskSpec(task_id="task", instruction="click"),
-                    policy=PolicySpec(policy_id="fake", model="fake"),
-                    recorder=EventRecorder(run_root, "traj_failure"),
-                )
+            self.assertIn(
+                "environment_release_cancelled",
+                [incident.code for incident in trajectory.incidents],
             )
-
-            assert trajectory.termination is not None
-            assert trajectory.termination.failure is not None
-            assert trajectory.trainability is not None
-            self.assertEqual(
-                trajectory.termination.kind,
-                TerminationKind.SYSTEM_FAILURE,
-            )
-            self.assertEqual(
-                trajectory.termination.failure.domain,
-                FailureDomain.MODEL_SERVICE,
-            )
-            self.assertFalse(trajectory.trainability.trainable)
-            self.assertTrue(validate_run(run_root).valid)
+            validation = validate_run(run_root)
+            self.assertTrue(validation.valid, validation.errors)

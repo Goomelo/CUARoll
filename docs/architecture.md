@@ -25,17 +25,31 @@ vLLM/API   events+blobs   evidence
 on these contracts and Protocol interfaces. Adapters are optional and can be
 replaced without changing a trajectory's meaning.
 
-## Event-first persistence
+## Event-backed persistence
 
 Each lifecycle transition is appended to `events.jsonl` and fsynced before the
-runner advances. Large artifacts are stored by SHA-256. A finalized trajectory
-is an indexed projection over those events and artifacts.
+runner advances. Large artifacts are stored by SHA-256.
 
-This design preserves evidence when a model request, process, or environment
-fails before normal task completion.
+In v0.1-alpha, the authoritative terminal event contains a redacted complete
+trajectory snapshot. The materialized trajectory JSON is generated from that
+event, and validation cross-checks it against granular lifecycle and step
+events. This removes the former two independent writes, but it is not yet a
+general replay engine or a projector that reconstructs every field solely from
+granular events.
+
+The recorder also:
+
+- fsyncs appended events;
+- atomically replaces materialized trajectories;
+- quarantines one interrupted trailing JSON event and records recovery
+  evidence;
+- serializes writers with a process-level file lock;
+- recalculates artifact hashes during validation.
 
 ## v0.1 safety boundary
 
 The static screenshot adapter never executes an action. It records
 `would_execute` evidence. Live macOS, OSWorld, and CUA-Gym adapters are separate
 milestones and must implement their own health checks and safety policies.
+
+Consequently, static trajectories are admissible for analysis only.

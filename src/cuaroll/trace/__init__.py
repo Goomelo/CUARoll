@@ -5,6 +5,7 @@ from cuaroll.trace.store import (
     EventRecorder,
     LocalArtifactStore,
     TraceValidationResult,
+    project_finalized_trajectory,
     validate_run,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "LocalArtifactStore",
     "SecretRedactor",
     "TraceValidationResult",
+    "project_finalized_trajectory",
     "validate_run",
 ]

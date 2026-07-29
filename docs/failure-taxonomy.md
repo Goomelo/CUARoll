@@ -13,15 +13,39 @@
 Each classification must include evidence. The taxonomy is not a replacement
 for the original exception or system logs.
 
-## Gate invariant
+## Shared training-evidence invariant
 
 ```text
-trainable
-= policy participated
+training admissible
+= at least one interaction step
+AND policy request and matching response exist
+AND a typed action exists
 AND environment remained healthy
-AND execution path is valid
+AND execution was accepted and was not a dry-run
+AND executed-event evidence exists
+AND all referenced artifacts pass content rehashing
 AND verifier execution is valid
+AND termination and reward outcome agree
 AND no system failure occurred
 ```
 
-The v0.1 gate is deterministic and intentionally conservative.
+`UNKNOWN` and `DEGRADED` health are not healthy. A parser implementation
+exception is a system incident; only an explicitly recognized policy-output
+parse error is a policy failure.
+
+## Purpose-specific admission
+
+| Purpose | Additional rule |
+|---|---|
+| `analysis` | Always retained, including system failures; never makes `trainable=True` |
+| `sft` | Explicit success termination and explicit verifier success outcome |
+| `preference` | Comparable score and explicit non-unknown outcome |
+| `offline_rl` | Preference evidence plus policy checkpoint and response log probabilities |
+| `online_rl` | Comparable score and explicit non-unknown outcome |
+
+Valid policy failures with complete live execution evidence may be useful for
+preference or online RL. Missing actions, missing executions, dry-runs, or
+system incidents remain analysis-only.
+
+The v0.1-alpha gate is deterministic and intentionally conservative. It
+produces one admission result with reasons for every purpose.

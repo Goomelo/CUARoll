@@ -1,27 +1,39 @@
 # CUARoll
 
-CUARoll is a reliable, replayable, and observable trajectory runtime for
+CUARoll is an evidence-aware trajectory contract and admission prototype for
 computer-use agent training and evaluation.
 
 The project sits between computer-use environments such as OSWorld or CUA-Gym,
 model servers such as vLLM, and reinforcement-learning frameworks such as veRL.
 It does **not** implement an RL algorithm or a model-serving engine.
 
-## Current milestone: v0.1 trace contract
+## Current milestone: v0.1-alpha trusted trace contract
 
-The first release provides:
+The alpha release provides:
 
 - versioned Pydantic models for CUA tasks, actions, observations, rewards,
   health evidence, events, and trajectories;
-- append-only event recording and content-addressed artifact storage;
+- purpose-specific admission decisions for analysis, SFT, preference, offline
+  RL, and online RL;
+- explicit success, partial, failure, and unknown reward outcomes;
+- append-only event recording, truncated-tail recovery, process locking, and
+  content-addressed artifact storage;
+- artifact rehashing and consistency checks between lifecycle events, step
+  events, the final event projection, and the materialized trajectory;
+- distinct policy-output and parser-runtime failure attribution;
+- preflight, per-step, and final environment health evidence;
+- primary termination outcomes that are not overwritten by cleanup incidents;
 - a safe OpenCUA action parser without `eval`;
 - an OpenAI-compatible remote policy client;
 - a static screenshot environment for offline grounding experiments;
-- a deterministic trainability gate;
 - CLI commands for offline rollouts, trace validation, and JSON Schema export.
 
 OSWorld, CUA-Gym, macOS execution, replay, and veRL integration are later
 milestones. The action executor in v0.1 is dry-run only.
+
+The current offline command therefore produces analysis evidence, not
+interactive SFT or RL data. CUARoll does not yet claim full environment replay,
+distributed rollout scheduling, or production reliability.
 
 ## Install
 
@@ -53,8 +65,9 @@ cuaroll offline \
   --output runs
 ```
 
-The command records an append-only event stream and a finalized trajectory.
-It never executes the predicted action.
+The command records an append-only event stream and a redacted final
+trajectory projection. It never executes the predicted action, so every
+training purpose is rejected while the analysis purpose remains available.
 
 ## Validate a trace
 
@@ -76,5 +89,6 @@ ruff check .
 mypy src
 ```
 
-See [docs/architecture.md](docs/architecture.md) for component boundaries and
-[docs/failure-taxonomy.md](docs/failure-taxonomy.md) for trainability rules.
+See [docs/architecture.md](docs/architecture.md) for component boundaries,
+[docs/trust-invariants.md](docs/trust-invariants.md) for the evidence contract,
+and [docs/failure-taxonomy.md](docs/failure-taxonomy.md) for admission rules.
