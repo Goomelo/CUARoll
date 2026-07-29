@@ -50,6 +50,13 @@ class ArtifactRef(StrictModel):
         return self
 
 
+def _validate_image_artifact(artifact: ArtifactRef, *, field_name: str) -> None:
+    if not artifact.media_type.startswith("image/"):
+        raise ValueError(f"{field_name} must reference an image artifact")
+    if artifact.width is None or artifact.height is None:
+        raise ValueError(f"{field_name} image dimensions are required")
+
+
 class Observation(StrictModel):
     observation_id: str = Field(default_factory=lambda: new_id("obs"))
     captured_at: datetime = Field(default_factory=utc_now)
@@ -57,6 +64,11 @@ class Observation(StrictModel):
     active_window: str | None = None
     structured_state: dict[str, Any] = Field(default_factory=dict)
     environment_state_hash: str | None = None
+
+    @model_validator(mode="after")
+    def validate_screenshot(self) -> Observation:
+        _validate_image_artifact(self.screenshot, field_name="observation screenshot")
+        return self
 
 
 class PolicySpec(StrictModel):
@@ -69,12 +81,36 @@ class PolicySpec(StrictModel):
     sampling: dict[str, Any] = Field(default_factory=dict)
 
 
+class PolicyImageRole(str, Enum):
+    CURRENT = "current"
+    HISTORY = "history"
+    AUXILIARY = "auxiliary"
+
+
+class PolicyImageInput(StrictModel):
+    artifact: ArtifactRef
+    role: PolicyImageRole
+    source_observation_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_image_input(self) -> PolicyImageInput:
+        _validate_image_artifact(self.artifact, field_name="policy image input")
+        if (
+            self.role in {PolicyImageRole.CURRENT, PolicyImageRole.HISTORY}
+            and self.source_observation_id is None
+        ):
+            raise ValueError(
+                "current and history policy images require a source observation ID"
+            )
+        return self
+
+
 class PolicyRequest(StrictModel):
     request_id: str = Field(default_factory=lambda: new_id("req"))
     model: str
     system_prompt: str | None = None
     user_prompt: str
-    image_refs: list[ArtifactRef] = Field(default_factory=list)
+    image_inputs: list[PolicyImageInput] = Field(min_length=1)
     temperature: float = Field(default=0.0, ge=0)
     max_tokens: int = Field(default=1024, ge=1)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -366,3 +402,12 @@ class CUATrajectory(StrictModel):
     artifact_integrity: ArtifactIntegrityReport | None = None
     git_commit: str | None = None
     config_hash: str | None = None
+
+    @model_validator(mode="after")
+    def validate_termination_step_reference(self) -> CUATrajectory:
+        if self.termination is None or self.termination.step_id is None:
+            return self
+        step_ids = {step.step_id for step in self.steps}
+        if self.termination.step_id not in step_ids:
+            raise ValueError("termination step_id must reference an existing step")
+        return self

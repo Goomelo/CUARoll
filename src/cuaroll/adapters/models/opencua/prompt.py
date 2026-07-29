@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from cuaroll.schema import Observation, PolicyRequest, StepTrace, TaskSpec
+from cuaroll.schema import (
+    Observation,
+    PolicyImageInput,
+    PolicyImageRole,
+    PolicyRequest,
+    StepTrace,
+    TaskSpec,
+)
 
 DEFAULT_SYSTEM_PROMPT = """You are a computer-use agent.
 Inspect the screenshot and return exactly one next action.
@@ -51,7 +58,13 @@ class OpenCUAPromptBuilder:
             model=self.model,
             system_prompt=self.system_prompt,
             user_prompt=prompt,
-            image_refs=[observation.screenshot],
+            image_inputs=[
+                PolicyImageInput(
+                    artifact=observation.screenshot,
+                    role=PolicyImageRole.CURRENT,
+                    source_observation_id=observation.observation_id,
+                )
+            ],
             temperature=self.temperature,
             max_tokens=self.max_tokens,
             metadata={"prompt_version": self.version},

@@ -5,6 +5,8 @@ The root `CUATrajectory` contains:
 - schema, configuration, policy, environment, and task provenance;
 - ordered `StepTrace` objects;
 - raw policy responses and parsed typed actions;
+- ordered policy image inputs, each carrying an artifact reference, semantic
+  role, and source observation ID where applicable;
 - coordinate-space metadata;
 - verifier validity, explicit outcome, optional threshold, and score;
 - primary termination separately from secondary incidents;
@@ -35,6 +37,17 @@ still blocks all training purposes.
 `ExecutionResult(accepted=True, dry_run=False)` must contain executed-event
 evidence. A rejected execution must contain failure evidence. Dry-run
 executions are analysis-only.
+
+Every observation screenshot must be a sized image artifact. A policy request
+contains an ordered `image_inputs` sequence rather than an uncorrelated list of
+digests. Exactly one input must have the `current` role, and its observation ID
+and artifact metadata must match the current `StepTrace`. Historical inputs
+must point to observations already captured by that trajectory, while auxiliary
+inputs remain explicitly labeled.
+
+When `Termination.step_id` is present, it references a materialized
+`StepTrace`. Failures that occur while attempting to capture a new observation
+use `step_id=null` and may preserve the attempted index in failure details.
 
 The materialized JSON is derived from the redacted `trajectory_finalized`
 event. `trace-validate` checks that lifecycle, step, reward, termination,

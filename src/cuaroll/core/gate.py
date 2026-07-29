@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cuaroll.core.provenance import policy_input_provenance_errors
 from cuaroll.schema import (
     CUATrajectory,
     FailureDomain,
@@ -92,6 +93,14 @@ def _evidence_reasons(trajectory: CUATrajectory) -> list[str]:
         and termination.kind == TerminationKind.SYSTEM_FAILURE,
         "system_failure",
     )
+    step_ids = {step.step_id for step in trajectory.steps}
+    _append(
+        reasons,
+        termination is not None
+        and termination.step_id is not None
+        and termination.step_id not in step_ids,
+        "termination_step_reference_invalid",
+    )
 
     manifest_digests = {
         artifact.sha256 for artifact in trajectory.artifact_manifest.artifacts
@@ -113,6 +122,20 @@ def _evidence_reasons(trajectory: CUATrajectory) -> list[str]:
             step.policy_request is None,
             f"{prefix}_policy_request_missing",
         )
+        if step.policy_request is not None:
+            provenance_errors = policy_input_provenance_errors(
+                step.policy_request,
+                current_observation=step.observation,
+                available_observations=[
+                    available_step.observation
+                    for available_step in trajectory.steps[: expected_step_id + 1]
+                ],
+                artifact_manifest=trajectory.artifact_manifest,
+            )
+            reasons.extend(
+                f"{prefix}_{provenance_error}"
+                for provenance_error in provenance_errors
+            )
         _append(
             reasons,
             step.policy_response is None,

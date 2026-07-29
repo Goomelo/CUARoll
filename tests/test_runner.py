@@ -4,6 +4,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import Image
@@ -23,11 +24,15 @@ from cuaroll.schema import (
     FailureEvidence,
     HealthReport,
     HealthStatus,
+    Observation,
+    PolicyImageInput,
+    PolicyImageRole,
     PolicyRequest,
     PolicyResponse,
     PolicySpec,
     RewardOutcome,
     RewardResult,
+    StepTrace,
     TaskSpec,
     TerminationKind,
     TrainingPurpose,
@@ -51,6 +56,16 @@ class FailingPolicy:
     async def generate(self, request: PolicyRequest) -> PolicyResponse:
         del request
         raise TimeoutError("model server timed out")
+
+
+class CountingPolicy(FakePolicy):
+    def __init__(self) -> None:
+        super().__init__()
+        self.generate_calls = 0
+
+    async def generate(self, request: PolicyRequest) -> PolicyResponse:
+        self.generate_calls += 1
+        return await super().generate(request)
 
 
 class MismatchedPolicy:
@@ -87,6 +102,27 @@ class BuggyParser:
     def parse(self, response: PolicyResponse, observation: object) -> object:
         del response, observation
         raise TypeError("internal parser bug")
+
+
+class InvalidProvenancePromptBuilder:
+    def build(
+        self,
+        task: TaskSpec,
+        observation: Observation,
+        history: Sequence[StepTrace],
+    ) -> PolicyRequest:
+        del task, history
+        return PolicyRequest(
+            model="fake",
+            user_prompt="act",
+            image_inputs=[
+                PolicyImageInput(
+                    artifact=observation.screenshot,
+                    role=PolicyImageRole.CURRENT,
+                    source_observation_id="obs_wrong",
+                )
+            ],
+        )
 
 
 class PartialVerifier:
@@ -230,6 +266,7 @@ class RunnerTests(unittest.TestCase):
         environment: StaticScreenshotEnvironment,
         *,
         policy_backend: object | None = None,
+        prompt_builder: object | None = None,
         action_parser: object | None = None,
         verifier: object | None = None,
         trajectory_id: str = "traj_test",
@@ -237,7 +274,7 @@ class RunnerTests(unittest.TestCase):
         runner = EpisodeRunner(
             environment=environment,
             policy_backend=policy_backend or FakePolicy(),
-            prompt_builder=OpenCUAPromptBuilder(model="fake"),
+            prompt_builder=prompt_builder or OpenCUAPromptBuilder(model="fake"),
             action_parser=action_parser or OpenCUAActionParser(),
             verifier=verifier or OfflineVerifier(),
             max_steps=1,
@@ -317,6 +354,40 @@ class RunnerTests(unittest.TestCase):
             )
             self.assertTrue(validate_run(run_root).valid)
 
+    def test_invalid_policy_image_provenance_is_not_sent_or_executed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, base_environment = self._fixture(
+                directory,
+                CountingExecutionEnvironment,
+            )
+            assert isinstance(base_environment, CountingExecutionEnvironment)
+            policy = CountingPolicy()
+
+            trajectory = self._run(
+                run_root,
+                base_environment,
+                policy_backend=policy,
+                prompt_builder=InvalidProvenancePromptBuilder(),
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(policy.generate_calls, 0)
+            self.assertEqual(base_environment.execute_calls, 0)
+            self.assertEqual(
+                trajectory.termination.failure.code,
+                "policy_request_provenance_invalid",
+            )
+            self.assertEqual(
+                trajectory.termination.failure.domain,
+                FailureDomain.RUNTIME,
+            )
+            self.assertIn(
+                "current_image_observation_mismatch",
+                trajectory.termination.failure.details["reasons"],
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
     def test_environment_port_failures_are_attributed_to_environment(self) -> None:
         cases = (
             (AcquireFailEnvironment, "environment_acquire_failed"),
@@ -340,6 +411,22 @@ class RunnerTests(unittest.TestCase):
                 )
                 self.assertEqual(trajectory.termination.failure.code, expected_code)
                 self.assertTrue(validate_run(run_root).valid)
+
+    def test_observation_failure_does_not_reference_an_uncreated_step(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory, ObserveFailEnvironment)
+
+            trajectory = self._run(run_root, environment)
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(trajectory.steps, [])
+            self.assertIsNone(trajectory.termination.step_id)
+            self.assertEqual(
+                trajectory.termination.failure.details["attempted_step_id"],
+                0,
+            )
+            self.assertTrue(validate_run(run_root).valid)
 
     def test_policy_output_error_and_parser_bug_are_distinguished(self) -> None:
         cases = (

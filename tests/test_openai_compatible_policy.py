@@ -11,7 +11,12 @@ import httpx
 from PIL import Image
 
 from cuaroll.adapters.policy import OpenAICompatiblePolicy
-from cuaroll.schema import PolicyRequest
+from cuaroll.schema import (
+    Observation,
+    PolicyImageInput,
+    PolicyImageRole,
+    PolicyRequest,
+)
 from cuaroll.trace import LocalArtifactStore
 
 
@@ -50,18 +55,39 @@ class OpenAICompatiblePolicyTests(unittest.TestCase):
                 width=2,
                 height=2,
             )
+            second_buffer = BytesIO()
+            Image.new("RGB", (2, 2), color="black").save(second_buffer, format="PNG")
+            second_artifact = store.put_bytes(
+                second_buffer.getvalue(),
+                media_type="image/png",
+                width=2,
+                height=2,
+            )
             policy = OpenAICompatiblePolicy(
                 base_url="http://model.local/v1",
                 artifact_store=store,
                 api_key="secret",
                 transport=httpx.MockTransport(handler),
             )
+            history = Observation(screenshot=artifact)
+            observation = Observation(screenshot=second_artifact)
             response = asyncio.run(
                 policy.generate(
                     PolicyRequest(
                         model="opencua-7b",
                         user_prompt="Click the target.",
-                        image_refs=[artifact],
+                        image_inputs=[
+                            PolicyImageInput(
+                                artifact=history.screenshot,
+                                role=PolicyImageRole.HISTORY,
+                                source_observation_id=history.observation_id,
+                            ),
+                            PolicyImageInput(
+                                artifact=observation.screenshot,
+                                role=PolicyImageRole.CURRENT,
+                                source_observation_id=observation.observation_id,
+                            )
+                        ],
                     )
                 )
             )
@@ -69,7 +95,10 @@ class OpenAICompatiblePolicyTests(unittest.TestCase):
         self.assertEqual(captured["authorization"], "Bearer secret")
         payload = captured["payload"]
         assert isinstance(payload, dict)
-        image_url = payload["messages"][0]["content"][1]["image_url"]["url"]
-        self.assertTrue(image_url.startswith("data:image/png;base64,"))
+        first_image_url = payload["messages"][0]["content"][1]["image_url"]["url"]
+        second_image_url = payload["messages"][0]["content"][2]["image_url"]["url"]
+        self.assertTrue(first_image_url.startswith("data:image/png;base64,"))
+        self.assertTrue(second_image_url.startswith("data:image/png;base64,"))
+        self.assertNotEqual(first_image_url, second_image_url)
         self.assertEqual(response.raw_text, "Action: click(12, 34)")
         self.assertEqual(response.usage.total_tokens, 110)

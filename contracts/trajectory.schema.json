@@ -799,14 +799,53 @@
       "title": "Point",
       "type": "object"
     },
+    "PolicyImageInput": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "role": {
+          "$ref": "#/$defs/PolicyImageRole"
+        },
+        "source_observation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Observation Id"
+        }
+      },
+      "required": [
+        "artifact",
+        "role"
+      ],
+      "title": "PolicyImageInput",
+      "type": "object"
+    },
+    "PolicyImageRole": {
+      "enum": [
+        "current",
+        "history",
+        "auxiliary"
+      ],
+      "title": "PolicyImageRole",
+      "type": "string"
+    },
     "PolicyRequest": {
       "additionalProperties": false,
       "properties": {
-        "image_refs": {
+        "image_inputs": {
           "items": {
-            "$ref": "#/$defs/ArtifactRef"
+            "$ref": "#/$defs/PolicyImageInput"
           },
-          "title": "Image Refs",
+          "minItems": 1,
+          "title": "Image Inputs",
           "type": "array"
         },
         "max_tokens": {
@@ -853,7 +892,8 @@
       },
       "required": [
         "model",
-        "user_prompt"
+        "user_prompt",
+        "image_inputs"
       ],
       "title": "PolicyRequest",
       "type": "object"
