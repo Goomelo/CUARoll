@@ -102,3 +102,4 @@ class OpenAICompatiblePolicyTests(unittest.TestCase):
         self.assertNotEqual(first_image_url, second_image_url)
         self.assertEqual(response.raw_text, "Action: click(12, 34)")
         self.assertEqual(response.usage.total_tokens, 110)
+        self.assertIsNone(response.generation_provenance)

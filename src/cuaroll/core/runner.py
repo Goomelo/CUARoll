@@ -6,6 +6,7 @@ import asyncio
 import time
 from datetime import timezone
 
+from cuaroll.core.action_validation import action_coordinate_errors
 from cuaroll.core.errors import PolicyOutputError
 from cuaroll.core.gate import decide_trainability
 from cuaroll.core.ports import (
@@ -15,7 +16,10 @@ from cuaroll.core.ports import (
     PromptBuilder,
     Verifier,
 )
-from cuaroll.core.provenance import policy_input_provenance_errors
+from cuaroll.core.provenance import (
+    policy_generation_provenance_errors,
+    policy_input_provenance_errors,
+)
 from cuaroll.schema import (
     CUATrajectory,
     EventKind,
@@ -605,6 +609,25 @@ class EpisodeRunner:
                 EventKind.POLICY_REQUESTED,
                 {"step_id": step_id, "request": request},
             )
+            if request.model != trajectory.policy.model:
+                failure = FailureEvidence(
+                    domain=FailureDomain.RUNTIME,
+                    code="policy_request_model_mismatch",
+                    message=(
+                        f"Policy spec declares {trajectory.policy.model}, "
+                        f"but the request targets {request.model}"
+                    ),
+                    retriable=False,
+                )
+                step.failure = failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
             provenance_errors = policy_input_provenance_errors(
                 request,
                 current_observation=observation,
@@ -677,6 +700,38 @@ class EpisodeRunner:
                 )
                 return
 
+            if response.generation_provenance is not None:
+                generation_errors = policy_generation_provenance_errors(
+                    policy=trajectory.policy,
+                    request=request,
+                    response=response,
+                )
+                if generation_errors:
+                    policy_configuration_invalid = any(
+                        error.startswith("policy_")
+                        for error in generation_errors
+                    )
+                    failure = FailureEvidence(
+                        domain=(
+                            FailureDomain.RUNTIME
+                            if policy_configuration_invalid
+                            else FailureDomain.MODEL_SERVICE
+                        ),
+                        code="policy_generation_provenance_invalid",
+                        message="Native generation provenance is inconsistent",
+                        retriable=not policy_configuration_invalid,
+                        details={"reasons": generation_errors},
+                    )
+                    step.failure = failure
+                    self._record_failure(
+                        trajectory,
+                        recorder,
+                        failure,
+                        termination_kind=TerminationKind.SYSTEM_FAILURE,
+                        step_id=step_id,
+                    )
+                    return
+
             parse_started = time.perf_counter()
             try:
                 action = self.action_parser.parse(response, observation)
@@ -719,6 +774,53 @@ class EpisodeRunner:
                     recorder,
                     failure,
                     termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
+
+            coordinate_errors = action_coordinate_errors(action, observation)
+            if coordinate_errors:
+                missing_runtime_geometry = any(
+                    error == "observation_dimensions_missing"
+                    or error.endswith("_geometry_unavailable")
+                    for error in coordinate_errors
+                )
+                failure = FailureEvidence(
+                    domain=(
+                        FailureDomain.RUNTIME
+                        if missing_runtime_geometry
+                        else FailureDomain.POLICY
+                    ),
+                    code=(
+                        "action_coordinate_geometry_unavailable"
+                        if missing_runtime_geometry
+                        else "action_coordinates_invalid"
+                    ),
+                    message=(
+                        "Runtime geometry cannot validate parsed action coordinates"
+                        if missing_runtime_geometry
+                        else (
+                            "Parsed action coordinates are unsafe for the current "
+                            "observation"
+                        )
+                    ),
+                    retriable=missing_runtime_geometry,
+                    details={
+                        "reasons": coordinate_errors,
+                        "observation_width": observation.screenshot.width,
+                        "observation_height": observation.screenshot.height,
+                    },
+                )
+                step.failure = failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=(
+                        TerminationKind.SYSTEM_FAILURE
+                        if missing_runtime_geometry
+                        else TerminationKind.POLICY_FAILURE
+                    ),
                     step_id=step_id,
                 )
                 return

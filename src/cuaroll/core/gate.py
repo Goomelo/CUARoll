@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from cuaroll.core.provenance import policy_input_provenance_errors
+from cuaroll.core.action_validation import action_coordinate_errors
+from cuaroll.core.provenance import (
+    policy_generation_provenance_errors,
+    policy_input_provenance_errors,
+)
 from cuaroll.schema import (
     CUATrajectory,
     FailureDomain,
@@ -123,6 +127,11 @@ def _evidence_reasons(trajectory: CUATrajectory) -> list[str]:
             f"{prefix}_policy_request_missing",
         )
         if step.policy_request is not None:
+            _append(
+                reasons,
+                step.policy_request.model != trajectory.policy.model,
+                f"{prefix}_policy_model_mismatch",
+            )
             provenance_errors = policy_input_provenance_errors(
                 step.policy_request,
                 current_observation=step.observation,
@@ -148,11 +157,34 @@ def _evidence_reasons(trajectory: CUATrajectory) -> list[str]:
             and step.policy_response.request_id != step.policy_request.request_id,
             f"{prefix}_request_response_mismatch",
         )
+        if (
+            step.policy_request is not None
+            and step.policy_response is not None
+            and step.policy_response.generation_provenance is not None
+        ):
+            generation_errors = policy_generation_provenance_errors(
+                policy=trajectory.policy,
+                request=step.policy_request,
+                response=step.policy_response,
+            )
+            reasons.extend(
+                f"{prefix}_{generation_error}"
+                for generation_error in generation_errors
+            )
         _append(
             reasons,
             step.parsed_action is None,
             f"{prefix}_parsed_action_missing",
         )
+        if step.parsed_action is not None:
+            coordinate_errors = action_coordinate_errors(
+                step.parsed_action,
+                step.observation,
+            )
+            reasons.extend(
+                f"{prefix}_{coordinate_error}"
+                for coordinate_error in coordinate_errors
+            )
         _append(reasons, step.execution is None, f"{prefix}_execution_missing")
         _append(
             reasons,
@@ -218,6 +250,27 @@ def _admission(
     return PurposeAdmission(purpose=purpose, admitted=not reasons, reasons=reasons)
 
 
+def _rl_provenance_reasons(
+    trajectory: CUATrajectory,
+    *,
+    purpose: TrainingPurpose,
+) -> list[str]:
+    reasons: list[str] = []
+    for expected_step_id, step in enumerate(trajectory.steps):
+        if step.policy_request is None or step.policy_response is None:
+            continue
+        provenance_errors = policy_generation_provenance_errors(
+            policy=trajectory.policy,
+            request=step.policy_request,
+            response=step.policy_response,
+        )
+        reasons.extend(
+            f"{purpose.value}_step_{expected_step_id}_{error}"
+            for error in provenance_errors
+        )
+    return reasons
+
+
 def decide_trainability(trajectory: CUATrajectory) -> TrainabilityDecision:
     """Evaluate each use independently from concrete trajectory evidence."""
 
@@ -249,19 +302,13 @@ def decide_trainability(trajectory: CUATrajectory) -> TrainabilityDecision:
         "explicit_reward_outcome_missing",
     )
 
-    offline_reasons = list(comparable_reasons)
-    _append(
-        offline_reasons,
-        not trajectory.policy.checkpoint,
-        "offline_rl_policy_checkpoint_missing",
+    offline_reasons = comparable_reasons + _rl_provenance_reasons(
+        trajectory,
+        purpose=TrainingPurpose.OFFLINE_RL,
     )
-    _append(
-        offline_reasons,
-        any(
-            step.policy_response is None or step.policy_response.logprobs is None
-            for step in trajectory.steps
-        ),
-        "offline_rl_logprobs_missing",
+    online_reasons = comparable_reasons + _rl_provenance_reasons(
+        trajectory,
+        purpose=TrainingPurpose.ONLINE_RL,
     )
 
     admissions = [
@@ -273,7 +320,7 @@ def decide_trainability(trajectory: CUATrajectory) -> TrainabilityDecision:
         _admission(TrainingPurpose.SFT, common, sft_reasons),
         _admission(TrainingPurpose.PREFERENCE, common, comparable_reasons),
         _admission(TrainingPurpose.OFFLINE_RL, common, offline_reasons),
-        _admission(TrainingPurpose.ONLINE_RL, common, comparable_reasons),
+        _admission(TrainingPurpose.ONLINE_RL, common, online_reasons),
     ]
 
     system_failure = bool(

@@ -16,6 +16,8 @@ record trainable.
 - a non-null termination step ID references an existing interaction step;
 - a `HEALTHY` report cannot contain failing probe evidence;
 - actions reject non-finite numbers and bound waits, durations, and scrolls;
+- model-pixel actions use exclusive screenshot bounds and normalized actions
+  remain within the closed interval `[0, 1]`;
 - each admission decision contains exactly one result for every purpose.
 
 ## Admission invariants
@@ -28,11 +30,12 @@ For any training purpose, the gate verifies:
    includes the current observation exactly once;
 4. every request has a response with the same request ID;
 5. every response yields a typed action;
-6. every action has accepted, live execution evidence;
-7. preflight, before-action, after-action, and final health are all `HEALTHY`;
-8. the verifier ran successfully;
-9. reward outcome and termination agree;
-10. no environment, executor, model-service, parser, verifier, or runtime
+6. every pointer action is valid for the exact observation used to choose it;
+7. every action has accepted, live execution evidence;
+8. preflight, before-action, after-action, and final health are all `HEALTHY`;
+9. the verifier ran successfully;
+10. reward outcome and termination agree;
+11. no environment, executor, model-service, parser, verifier, or runtime
    incident occurred.
 
 The analysis purpose is retained even when these checks fail. It is excluded
@@ -45,6 +48,30 @@ repeats the check as defense in depth.
 Policy image provenance is checked before the model backend is called. An
 invalid current-image or source-observation link is a runtime failure and
 cannot consume model inference or cause a desktop side effect.
+The request model must also equal the trajectory's declared policy model; a
+prompt-builder mismatch is rejected before inference.
+
+Action coordinates are checked after parsing and before execution. The v0.1
+port can prove bounds only for `normalized` and `model_pixels`. It rejects
+`logical_pixels` and `physical_pixels` until a future environment contract can
+provide and attest target-display geometry.
+
+Offline- and online-RL admissions additionally require native sampler evidence
+for every step. The evidence binds sampled token IDs and log probabilities to
+the declared policy checkpoint, backend version, tokenizer revision, canonical
+policy-request digest, and raw-response digest. A generic API response without
+this evidence is not an RL trajectory.
+
+`online_rl` admission means the recorded rollout is a self-consistent candidate
+from its declared behavior policy. A trainer must still compare that immutable
+checkpoint identity with its current rollout policy when the sample is
+consumed; a trace cannot prove future policy freshness by itself.
+
+Native generation provenance is optional for non-RL traces, but it is never
+ignored when present. An asserted checkpoint, tokenizer, request, response, or
+token-count mismatch makes the evidence inconsistent and blocks every training
+purpose. The runner performs this validation before action parsing or execution
+so inconsistent native evidence cannot produce a desktop side effect.
 
 ## Failure attribution
 

@@ -74,8 +74,11 @@ class Observation(StrictModel):
 class PolicySpec(StrictModel):
     policy_id: str
     model: str
-    checkpoint: str | None = None
+    checkpoint: str | None = Field(default=None, min_length=1)
     backend: str = "openai-compatible"
+    backend_version: str | None = Field(default=None, min_length=1)
+    tokenizer_id: str | None = Field(default=None, min_length=1)
+    tokenizer_revision: str | None = Field(default=None, min_length=1)
     prompt_version: str = "opencua-v1"
     parser_version: str = "opencua-v1"
     sampling: dict[str, Any] = Field(default_factory=dict)
@@ -122,13 +125,33 @@ class TokenUsage(StrictModel):
     total_tokens: int | None = Field(default=None, ge=0)
 
 
+class SampledToken(StrictModel):
+    token_id: int = Field(ge=0)
+    logprob: float = Field(le=0)
+    text: str | None = None
+
+
+class PolicyGenerationProvenance(StrictModel):
+    """Native sampler evidence bound to an exact policy request and response."""
+
+    source: Literal["native_sampler"] = "native_sampler"
+    policy_checkpoint: str = Field(min_length=1)
+    backend: str = Field(min_length=1)
+    backend_version: str = Field(min_length=1)
+    tokenizer_id: str = Field(min_length=1)
+    tokenizer_revision: str = Field(min_length=1)
+    request_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    raw_text_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sampled_tokens: list[SampledToken] = Field(min_length=1)
+
+
 class PolicyResponse(StrictModel):
     request_id: str
     response_id: str | None = None
     raw_text: str
     finish_reason: str | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
-    logprobs: list[float] | None = None
+    generation_provenance: PolicyGenerationProvenance | None = None
     latency_ms: float = Field(ge=0)
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
 
