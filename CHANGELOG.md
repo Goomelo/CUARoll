@@ -27,11 +27,18 @@ All notable changes are documented here.
   size/image metadata verification.
 - Health/error event projection checks and missing-final-newline recovery.
 - Environment-port failure attribution and finite, bounded action numerics.
+- Ordered policy-image provenance with pre-inference rejection of untracked,
+  mismatched, duplicated, or unknown observation inputs.
+- Sized-image constraints for observations and policy inputs, plus referential
+  integrity for termination step IDs.
 - Offline rollout, trace validation, and schema export CLI commands.
 - JSON Schema contracts, unit tests, type checks, linting, and GitHub CI.
 
 ### Changed
 
+- Replaced `PolicyRequest.image_refs` with ordered, observation-linked
+  `image_inputs`; earlier unreleased trace snapshots are not compatibility
+  targets.
 - Replaced the ambiguous `trainable + purposes` decision with one admission
   result and reason set per purpose.
 - Restricted dry-run static screenshot trajectories to analysis.

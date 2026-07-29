@@ -15,6 +15,7 @@ from cuaroll.core.ports import (
     PromptBuilder,
     Verifier,
 )
+from cuaroll.core.provenance import policy_input_provenance_errors
 from cuaroll.schema import (
     CUATrajectory,
     EventKind,
@@ -495,14 +496,16 @@ class EpisodeRunner:
                     code="observation_capture_failed",
                     message=str(exc),
                     retriable=True,
-                    details={"exception_type": type(exc).__name__},
+                    details={
+                        "exception_type": type(exc).__name__,
+                        "attempted_step_id": step_id,
+                    },
                 )
                 self._record_failure(
                     trajectory,
                     recorder,
                     failure,
                     termination_kind=TerminationKind.SYSTEM_FAILURE,
-                    step_id=step_id,
                 )
                 return
             capture_ms = (time.perf_counter() - capture_started) * 1000
@@ -602,6 +605,31 @@ class EpisodeRunner:
                 EventKind.POLICY_REQUESTED,
                 {"step_id": step_id, "request": request},
             )
+            provenance_errors = policy_input_provenance_errors(
+                request,
+                current_observation=observation,
+                available_observations=[
+                    existing_step.observation for existing_step in trajectory.steps
+                ],
+                artifact_manifest=trajectory.artifact_manifest,
+            )
+            if provenance_errors:
+                failure = FailureEvidence(
+                    domain=FailureDomain.RUNTIME,
+                    code="policy_request_provenance_invalid",
+                    message="Policy request image provenance is invalid",
+                    retriable=False,
+                    details={"reasons": provenance_errors},
+                )
+                step.failure = failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
 
             try:
                 response = await self.policy_backend.generate(request)

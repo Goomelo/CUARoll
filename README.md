@@ -20,6 +20,8 @@ The alpha release provides:
   content-addressed artifact storage;
 - artifact rehashing and consistency checks between lifecycle events, step
   events, the final event projection, and the materialized trajectory;
+- ordered model-image provenance linking every current or historical image to
+  the observation and content-addressed artifact actually sent to the policy;
 - distinct policy-output and parser-runtime failure attribution;
 - preflight, per-step, and final environment health evidence;
 - primary termination outcomes that are not overwritten by cleanup incidents;

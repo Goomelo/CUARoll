@@ -12,6 +12,8 @@ record trainable.
 - invalid verifier execution requires verifier failure evidence;
 - invalid verifier execution cannot assert a score or outcome;
 - artifact digests are lowercase SHA-256 values and must agree with their URI;
+- observation screenshots and policy image inputs are sized image artifacts;
+- a non-null termination step ID references an existing interaction step;
 - a `HEALTHY` report cannot contain failing probe evidence;
 - actions reject non-finite numbers and bound waits, durations, and scrolls;
 - each admission decision contains exactly one result for every purpose.
@@ -22,13 +24,15 @@ For any training purpose, the gate verifies:
 
 1. interaction steps are contiguous and non-empty;
 2. every observation artifact is tracked and rehashed;
-3. every request has a response with the same request ID;
-4. every response yields a typed action;
-5. every action has accepted, live execution evidence;
-6. preflight, before-action, after-action, and final health are all `HEALTHY`;
-7. the verifier ran successfully;
-8. reward outcome and termination agree;
-9. no environment, executor, model-service, parser, verifier, or runtime
+3. every ordered policy image is tracked, matches its source observation, and
+   includes the current observation exactly once;
+4. every request has a response with the same request ID;
+5. every response yields a typed action;
+6. every action has accepted, live execution evidence;
+7. preflight, before-action, after-action, and final health are all `HEALTHY`;
+8. the verifier ran successfully;
+9. reward outcome and termination agree;
+10. no environment, executor, model-service, parser, verifier, or runtime
    incident occurred.
 
 The analysis purpose is retained even when these checks fail. It is excluded
@@ -37,6 +41,10 @@ from the `trainable` property.
 Request identity is also checked before parsing or execution. A stale response
 is a model-service failure and cannot produce a desktop side effect; the gate
 repeats the check as defense in depth.
+
+Policy image provenance is checked before the model backend is called. An
+invalid current-image or source-observation link is a runtime failure and
+cannot consume model inference or cause a desktop side effect.
 
 ## Failure attribution
 

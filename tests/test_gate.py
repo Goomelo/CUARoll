@@ -19,6 +19,8 @@ from cuaroll.schema import (
     HealthSummary,
     Observation,
     Point,
+    PolicyImageInput,
+    PolicyImageRole,
     PolicyRequest,
     PolicyResponse,
     PolicySpec,
@@ -42,11 +44,18 @@ def valid_trajectory() -> CUATrajectory:
         height=80,
     )
     health = HealthReport(status=HealthStatus.HEALTHY)
+    observation = Observation(screenshot=artifact)
     request = PolicyRequest(
         request_id="req_1",
         model="model",
         user_prompt="act",
-        image_refs=[artifact],
+        image_inputs=[
+            PolicyImageInput(
+                artifact=artifact,
+                role=PolicyImageRole.CURRENT,
+                source_observation_id=observation.observation_id,
+            )
+        ],
     )
     response = PolicyResponse(
         request_id=request.request_id,
@@ -69,7 +78,7 @@ def valid_trajectory() -> CUATrajectory:
         steps=[
             StepTrace(
                 step_id=0,
-                observation=Observation(screenshot=artifact),
+                observation=observation,
                 policy_request=request,
                 policy_response=response,
                 parsed_action=Click(point=Point(x=10, y=20)),
@@ -107,6 +116,31 @@ def valid_trajectory() -> CUATrajectory:
 
 
 class GateTests(unittest.TestCase):
+    def test_observation_requires_a_sized_image_artifact(self) -> None:
+        invalid_artifacts = (
+            ArtifactRef(
+                sha256="b" * 64,
+                uri=f"sha256:{'b' * 64}",
+                media_type="application/octet-stream",
+                size_bytes=1,
+            ),
+            ArtifactRef(
+                sha256="c" * 64,
+                uri=f"sha256:{'c' * 64}",
+                media_type="image/png",
+                size_bytes=1,
+            ),
+        )
+        for artifact in invalid_artifacts:
+            with self.subTest(media_type=artifact.media_type), self.assertRaises(
+                ValidationError
+            ):
+                Observation(screenshot=artifact)
+
+    def test_policy_request_requires_at_least_one_image(self) -> None:
+        with self.assertRaises(ValidationError):
+            PolicyRequest(model="model", user_prompt="act", image_inputs=[])
+
     def test_healthy_report_cannot_contain_failing_evidence(self) -> None:
         with self.assertRaises(ValidationError):
             HealthReport(
@@ -182,6 +216,69 @@ class GateTests(unittest.TestCase):
 
         self.assertFalse(decision.trainable)
         self.assertIn("step_0_request_response_mismatch", decision.reasons)
+
+    def test_policy_request_must_include_the_current_observation(self) -> None:
+        item = valid_trajectory()
+        request = item.steps[0].policy_request
+        assert request is not None
+        observation = item.steps[0].observation
+        request.image_inputs = [
+            PolicyImageInput(
+                artifact=observation.screenshot,
+                role=PolicyImageRole.AUXILIARY,
+            )
+        ]
+
+        decision = decide_trainability(item)
+
+        self.assertFalse(decision.trainable)
+        self.assertIn("step_0_current_image_count_invalid", decision.reasons)
+
+    def test_policy_request_image_must_match_manifest_and_source(self) -> None:
+        item = valid_trajectory()
+        request = item.steps[0].policy_request
+        assert request is not None
+        observation = item.steps[0].observation
+        untracked = ArtifactRef(
+            sha256="b" * 64,
+            uri=f"sha256:{'b' * 64}",
+            media_type="image/png",
+            size_bytes=1,
+            width=100,
+            height=80,
+        )
+        request.image_inputs = [
+            PolicyImageInput(
+                artifact=untracked,
+                role=PolicyImageRole.CURRENT,
+                source_observation_id=observation.observation_id,
+            )
+        ]
+
+        decision = decide_trainability(item)
+
+        self.assertFalse(decision.trainable)
+        self.assertIn("step_0_image_0_artifact_untracked", decision.reasons)
+        self.assertIn("step_0_current_image_artifact_mismatch", decision.reasons)
+        self.assertIn("step_0_image_0_source_artifact_mismatch", decision.reasons)
+
+    def test_termination_step_must_reference_a_real_step(self) -> None:
+        item = valid_trajectory()
+        item.termination = Termination(
+            kind=TerminationKind.SUCCESS,
+            reason="done",
+            step_id=99,
+        )
+
+        decision = decide_trainability(item)
+
+        self.assertFalse(decision.trainable)
+        self.assertIn("termination_step_reference_invalid", decision.reasons)
+
+        payload = valid_trajectory().model_dump(mode="json")
+        payload["termination"]["step_id"] = 99
+        with self.assertRaises(ValidationError):
+            CUATrajectory.model_validate(payload)
 
     def test_partial_reward_is_not_sft_success(self) -> None:
         item = valid_trajectory()

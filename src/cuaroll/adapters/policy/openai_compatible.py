@@ -40,9 +40,9 @@ class OpenAICompatiblePolicy:
         user_content.extend(
             {
                 "type": "image_url",
-                "image_url": {"url": self._data_url(image_ref)},
+                "image_url": {"url": self._data_url(image_input.artifact)},
             }
-            for image_ref in request.image_refs
+            for image_input in request.image_inputs
         )
         messages: list[dict[str, Any]] = []
         if request.system_prompt:
