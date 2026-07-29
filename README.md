@@ -22,6 +22,11 @@ The alpha release provides:
   events, the final event projection, and the materialized trajectory;
 - ordered model-image provenance linking every current or historical image to
   the observation and content-addressed artifact actually sent to the policy;
+- observation-relative coordinate validation that rejects out-of-bounds or
+  unverifiable pointer actions before an executor can receive them;
+- native generation-provenance contracts that bind RL candidates to an exact
+  checkpoint, backend, tokenizer, request, response text, token IDs, and token
+  log probabilities;
 - distinct policy-output and parser-runtime failure attribution;
 - preflight, per-step, and final environment health evidence;
 - primary termination outcomes that are not overwritten by cleanup incidents;
@@ -36,6 +41,11 @@ milestones. The action executor in v0.1 is dry-run only.
 The current offline command therefore produces analysis evidence, not
 interactive SFT or RL data. CUARoll does not yet claim full environment replay,
 distributed rollout scheduling, or production reliability.
+
+The generic OpenAI-compatible client deliberately leaves native generation
+provenance unset: a chat-completions response without original sampled token
+IDs and their log probabilities can support analysis, SFT, or preference
+workflows, but cannot pass the offline- or online-RL admission rules.
 
 ## Install
 
@@ -93,4 +103,5 @@ mypy src
 
 See [docs/architecture.md](docs/architecture.md) for component boundaries,
 [docs/trust-invariants.md](docs/trust-invariants.md) for the evidence contract,
-and [docs/failure-taxonomy.md](docs/failure-taxonomy.md) for admission rules.
+[docs/failure-taxonomy.md](docs/failure-taxonomy.md) for admission rules, and
+[docs/versioning.md](docs/versioning.md) for package and schema compatibility.

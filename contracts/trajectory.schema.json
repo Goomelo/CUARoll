@@ -799,6 +799,73 @@
       "title": "Point",
       "type": "object"
     },
+    "PolicyGenerationProvenance": {
+      "additionalProperties": false,
+      "description": "Native sampler evidence bound to an exact policy request and response.",
+      "properties": {
+        "backend": {
+          "minLength": 1,
+          "title": "Backend",
+          "type": "string"
+        },
+        "backend_version": {
+          "minLength": 1,
+          "title": "Backend Version",
+          "type": "string"
+        },
+        "policy_checkpoint": {
+          "minLength": 1,
+          "title": "Policy Checkpoint",
+          "type": "string"
+        },
+        "raw_text_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Raw Text Sha256",
+          "type": "string"
+        },
+        "request_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Request Sha256",
+          "type": "string"
+        },
+        "sampled_tokens": {
+          "items": {
+            "$ref": "#/$defs/SampledToken"
+          },
+          "minItems": 1,
+          "title": "Sampled Tokens",
+          "type": "array"
+        },
+        "source": {
+          "const": "native_sampler",
+          "default": "native_sampler",
+          "title": "Source",
+          "type": "string"
+        },
+        "tokenizer_id": {
+          "minLength": 1,
+          "title": "Tokenizer Id",
+          "type": "string"
+        },
+        "tokenizer_revision": {
+          "minLength": 1,
+          "title": "Tokenizer Revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_checkpoint",
+        "backend",
+        "backend_version",
+        "tokenizer_id",
+        "tokenizer_revision",
+        "request_sha256",
+        "raw_text_sha256",
+        "sampled_tokens"
+      ],
+      "title": "PolicyGenerationProvenance",
+      "type": "object"
+    },
     "PolicyImageInput": {
       "additionalProperties": false,
       "properties": {
@@ -913,25 +980,21 @@
           "default": null,
           "title": "Finish Reason"
         },
-        "latency_ms": {
-          "minimum": 0,
-          "title": "Latency Ms",
-          "type": "number"
-        },
-        "logprobs": {
+        "generation_provenance": {
           "anyOf": [
             {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
+              "$ref": "#/$defs/PolicyGenerationProvenance"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Logprobs"
+          "default": null
+        },
+        "latency_ms": {
+          "minimum": 0,
+          "title": "Latency Ms",
+          "type": "number"
         },
         "provider_metadata": {
           "additionalProperties": true,
@@ -978,9 +1041,23 @@
           "title": "Backend",
           "type": "string"
         },
+        "backend_version": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Backend Version"
+        },
         "checkpoint": {
           "anyOf": [
             {
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -1012,6 +1089,32 @@
           "additionalProperties": true,
           "title": "Sampling",
           "type": "object"
+        },
+        "tokenizer_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokenizer Id"
+        },
+        "tokenizer_revision": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tokenizer Revision"
         }
       },
       "required": [
@@ -1141,6 +1244,39 @@
         "verifier_version"
       ],
       "title": "RewardResult",
+      "type": "object"
+    },
+    "SampledToken": {
+      "additionalProperties": false,
+      "properties": {
+        "logprob": {
+          "maximum": 0,
+          "title": "Logprob",
+          "type": "number"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "token_id": {
+          "minimum": 0,
+          "title": "Token Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "token_id",
+        "logprob"
+      ],
+      "title": "SampledToken",
       "type": "object"
     },
     "Scroll": {

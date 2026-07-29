@@ -20,6 +20,7 @@ training admissible
 = at least one interaction step
 AND policy request and matching response exist
 AND a typed action exists
+AND any action coordinates are valid for the current observation
 AND environment remained healthy
 AND execution was accepted and was not a dry-run
 AND executed-event evidence exists
@@ -40,8 +41,8 @@ parse error is a policy failure.
 | `analysis` | Always retained, including system failures; never makes `trainable=True` |
 | `sft` | Explicit success termination and explicit verifier success outcome |
 | `preference` | Comparable score and explicit non-unknown outcome |
-| `offline_rl` | Preference evidence plus policy checkpoint and response log probabilities |
-| `online_rl` | Comparable score and explicit non-unknown outcome |
+| `offline_rl` | Preference evidence plus native sampled-token provenance bound to the declared checkpoint, backend, tokenizer, request, and response |
+| `online_rl` | The same native provenance; the trainer must also confirm that the recorded behavior checkpoint is current at ingestion |
 
 Valid policy failures with complete live execution evidence may be useful for
 preference or online RL. Missing actions, missing executions, dry-runs, or
@@ -51,3 +52,10 @@ v0.1-alpha.
 
 The v0.1-alpha gate is deterministic and intentionally conservative. It
 produces one admission result with reasons for every purpose.
+
+Out-of-bounds model pixels and normalized coordinates outside `[0, 1]` are
+policy failures. Logical or physical pixels without attested target geometry
+are runtime failures, because the infrastructure cannot safely distinguish a
+bad action from missing adapter capability. Neither class reaches an executor.
+This keeps bad model coordinates separate from executor or
+coordinate-transform failures that occur inside a live environment adapter.

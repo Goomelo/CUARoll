@@ -1,6 +1,9 @@
 import unittest
 
-from cuaroll.core.provenance import policy_input_provenance_errors
+from cuaroll.core.provenance import (
+    policy_input_provenance_errors,
+    policy_request_sha256,
+)
 from cuaroll.schema import (
     ArtifactManifest,
     ArtifactRef,
@@ -24,6 +27,41 @@ def image_artifact(digest_character: str) -> ArtifactRef:
 
 
 class PolicyInputProvenanceTests(unittest.TestCase):
+    def test_policy_request_digest_is_canonical_and_content_sensitive(self) -> None:
+        current = Observation(
+            observation_id="obs_current",
+            screenshot=image_artifact("a"),
+        )
+        image_input = PolicyImageInput(
+            artifact=current.screenshot,
+            role=PolicyImageRole.CURRENT,
+            source_observation_id=current.observation_id,
+        )
+        first = PolicyRequest(
+            request_id="req_fixed",
+            model="model",
+            user_prompt="act",
+            image_inputs=[image_input],
+            metadata={"b": 2, "a": 1},
+        )
+        second = PolicyRequest(
+            request_id="req_fixed",
+            model="model",
+            user_prompt="act",
+            image_inputs=[image_input],
+            metadata={"a": 1, "b": 2},
+        )
+
+        self.assertEqual(
+            policy_request_sha256(first),
+            policy_request_sha256(second),
+        )
+        second.user_prompt = "different"
+        self.assertNotEqual(
+            policy_request_sha256(first),
+            policy_request_sha256(second),
+        )
+
     def test_ordered_history_and_current_images_are_accepted(self) -> None:
         history = Observation(
             observation_id="obs_history",

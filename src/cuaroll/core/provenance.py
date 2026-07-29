@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 
 from cuaroll.schema import (
@@ -9,7 +11,81 @@ from cuaroll.schema import (
     Observation,
     PolicyImageRole,
     PolicyRequest,
+    PolicyResponse,
+    PolicySpec,
 )
+
+
+def policy_request_sha256(request: PolicyRequest) -> str:
+    """Return a canonical digest that binds sampler evidence to one request."""
+
+    payload = json.dumps(
+        request.model_dump(mode="json"),
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def raw_text_sha256(raw_text: str) -> str:
+    """Return the digest used to bind token evidence to persisted model text."""
+
+    return hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+
+
+def policy_generation_provenance_errors(
+    *,
+    policy: PolicySpec,
+    request: PolicyRequest,
+    response: PolicyResponse,
+) -> list[str]:
+    """Return strict RL provenance errors for one sampled policy response."""
+
+    errors: list[str] = []
+    if not policy.checkpoint:
+        errors.append("policy_checkpoint_missing")
+    if not policy.backend_version:
+        errors.append("policy_backend_version_missing")
+    if not policy.tokenizer_id:
+        errors.append("policy_tokenizer_id_missing")
+    if not policy.tokenizer_revision:
+        errors.append("policy_tokenizer_revision_missing")
+
+    provenance = response.generation_provenance
+    if provenance is None:
+        errors.append("generation_provenance_missing")
+        return sorted(set(errors))
+
+    if (
+        policy.checkpoint is not None
+        and provenance.policy_checkpoint != policy.checkpoint
+    ):
+        errors.append("generation_policy_checkpoint_mismatch")
+    if provenance.backend != policy.backend:
+        errors.append("generation_backend_mismatch")
+    if (
+        policy.backend_version is not None
+        and provenance.backend_version != policy.backend_version
+    ):
+        errors.append("generation_backend_version_mismatch")
+    if policy.tokenizer_id is not None and provenance.tokenizer_id != policy.tokenizer_id:
+        errors.append("generation_tokenizer_id_mismatch")
+    if (
+        policy.tokenizer_revision is not None
+        and provenance.tokenizer_revision != policy.tokenizer_revision
+    ):
+        errors.append("generation_tokenizer_revision_mismatch")
+    if provenance.request_sha256 != policy_request_sha256(request):
+        errors.append("generation_request_digest_mismatch")
+    if provenance.raw_text_sha256 != raw_text_sha256(response.raw_text):
+        errors.append("generation_raw_text_digest_mismatch")
+    if (
+        response.usage.completion_tokens is not None
+        and response.usage.completion_tokens != len(provenance.sampled_tokens)
+    ):
+        errors.append("generation_completion_token_count_mismatch")
+    return sorted(set(errors))
 
 
 def policy_input_provenance_errors(

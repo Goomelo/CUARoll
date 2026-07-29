@@ -2,7 +2,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from cuaroll.core import decide_trainability
+from cuaroll.core import decide_trainability, policy_request_sha256, raw_text_sha256
 from cuaroll.schema import (
     ArtifactIntegrityReport,
     ArtifactManifest,
@@ -19,6 +19,7 @@ from cuaroll.schema import (
     HealthSummary,
     Observation,
     Point,
+    PolicyGenerationProvenance,
     PolicyImageInput,
     PolicyImageRole,
     PolicyRequest,
@@ -26,10 +27,12 @@ from cuaroll.schema import (
     PolicySpec,
     RewardOutcome,
     RewardResult,
+    SampledToken,
     StepTrace,
     TaskSpec,
     Termination,
     TerminationKind,
+    TokenUsage,
     TrainingPurpose,
 )
 
@@ -57,10 +60,30 @@ def valid_trajectory() -> CUATrajectory:
             )
         ],
     )
+    policy = PolicySpec(
+        policy_id="policy",
+        model="model",
+        checkpoint="checkpoint-1",
+        backend="test-backend",
+        backend_version="1.2.3",
+        tokenizer_id="test-tokenizer",
+        tokenizer_revision="revision-1",
+    )
+    raw_text = "Action: click(10, 20)"
     response = PolicyResponse(
         request_id=request.request_id,
-        raw_text="Action: click(10, 20)",
-        logprobs=[-0.1],
+        raw_text=raw_text,
+        usage=TokenUsage(completion_tokens=1),
+        generation_provenance=PolicyGenerationProvenance(
+            policy_checkpoint="checkpoint-1",
+            backend="test-backend",
+            backend_version="1.2.3",
+            tokenizer_id="test-tokenizer",
+            tokenizer_revision="revision-1",
+            request_sha256=policy_request_sha256(request),
+            raw_text_sha256=raw_text_sha256(raw_text),
+            sampled_tokens=[SampledToken(token_id=42, logprob=-0.1)],
+        ),
         latency_ms=1,
     )
     return CUATrajectory(
@@ -70,11 +93,7 @@ def valid_trajectory() -> CUATrajectory:
             adapter="test",
             platform="test",
         ),
-        policy=PolicySpec(
-            policy_id="policy",
-            model="model",
-            checkpoint="checkpoint-1",
-        ),
+        policy=policy,
         steps=[
             StepTrace(
                 step_id=0,
@@ -234,6 +253,17 @@ class GateTests(unittest.TestCase):
         self.assertFalse(decision.trainable)
         self.assertIn("step_0_current_image_count_invalid", decision.reasons)
 
+    def test_policy_request_model_must_match_policy_identity(self) -> None:
+        item = valid_trajectory()
+        request = item.steps[0].policy_request
+        assert request is not None
+        request.model = "different-model"
+
+        decision = decide_trainability(item)
+
+        self.assertFalse(decision.trainable)
+        self.assertIn("step_0_policy_model_mismatch", decision.reasons)
+
     def test_policy_request_image_must_match_manifest_and_source(self) -> None:
         item = valid_trajectory()
         request = item.steps[0].policy_request
@@ -301,6 +331,18 @@ class GateTests(unittest.TestCase):
         self.assertTrue(decision.for_purpose(TrainingPurpose.PREFERENCE).admitted)
         self.assertTrue(decision.for_purpose(TrainingPurpose.ONLINE_RL).admitted)
 
+    def test_out_of_bounds_action_is_rejected_even_with_execution_evidence(self) -> None:
+        item = valid_trajectory()
+        item.steps[0].parsed_action = Click(point=Point(x=100, y=20))
+
+        decision = decide_trainability(item)
+
+        self.assertFalse(decision.trainable)
+        self.assertIn(
+            "step_0_point_model_pixels_out_of_bounds",
+            decision.reasons,
+        )
+
     def test_system_incident_rejects_training_without_overwriting_outcome(self) -> None:
         item = valid_trajectory()
         item.incidents.append(
@@ -318,18 +360,114 @@ class GateTests(unittest.TestCase):
         assert item.termination is not None
         self.assertEqual(item.termination.kind, TerminationKind.SUCCESS)
 
-    def test_offline_rl_requires_checkpoint_and_logprobs(self) -> None:
+    def test_rl_requires_native_generation_provenance_and_policy_identity(self) -> None:
         item = valid_trajectory()
         item.policy.checkpoint = None
+        item.policy.backend_version = None
+        item.policy.tokenizer_id = None
+        item.policy.tokenizer_revision = None
         assert item.steps[0].policy_response is not None
-        item.steps[0].policy_response.logprobs = None
+        item.steps[0].policy_response.generation_provenance = None
 
         decision = decide_trainability(item)
-        reasons = decision.for_purpose(TrainingPurpose.OFFLINE_RL).reasons
+        for purpose in (TrainingPurpose.OFFLINE_RL, TrainingPurpose.ONLINE_RL):
+            with self.subTest(purpose=purpose):
+                admission = decision.for_purpose(purpose)
+                self.assertFalse(admission.admitted)
+                prefix = f"{purpose.value}_step_0"
+                self.assertIn(f"{prefix}_policy_checkpoint_missing", admission.reasons)
+                self.assertIn(
+                    f"{prefix}_policy_backend_version_missing",
+                    admission.reasons,
+                )
+                self.assertIn(
+                    f"{prefix}_policy_tokenizer_id_missing",
+                    admission.reasons,
+                )
+                self.assertIn(
+                    f"{prefix}_policy_tokenizer_revision_missing",
+                    admission.reasons,
+                )
+                self.assertIn(
+                    f"{prefix}_generation_provenance_missing",
+                    admission.reasons,
+                )
+        self.assertTrue(
+            decision.for_purpose(TrainingPurpose.PREFERENCE).admitted
+        )
 
-        self.assertFalse(decision.for_purpose(TrainingPurpose.OFFLINE_RL).admitted)
-        self.assertIn("offline_rl_policy_checkpoint_missing", reasons)
-        self.assertIn("offline_rl_logprobs_missing", reasons)
+    def test_tampered_request_and_response_break_all_training_provenance(self) -> None:
+        item = valid_trajectory()
+        request = item.steps[0].policy_request
+        response = item.steps[0].policy_response
+        assert request is not None
+        assert response is not None
+        request.user_prompt = "tampered prompt"
+        response.raw_text = "Action: click(11, 21)"
+
+        decision = decide_trainability(item)
+
+        for purpose in (TrainingPurpose.OFFLINE_RL, TrainingPurpose.ONLINE_RL):
+            reasons = decision.for_purpose(purpose).reasons
+            self.assertIn(
+                f"{purpose.value}_step_0_generation_request_digest_mismatch",
+                reasons,
+            )
+            self.assertIn(
+                f"{purpose.value}_step_0_generation_raw_text_digest_mismatch",
+                reasons,
+            )
+        self.assertIn(
+            "step_0_generation_request_digest_mismatch",
+            decision.reasons,
+        )
+        self.assertIn(
+            "step_0_generation_raw_text_digest_mismatch",
+            decision.reasons,
+        )
+        self.assertFalse(decision.for_purpose(TrainingPurpose.SFT).admitted)
+        self.assertFalse(
+            decision.for_purpose(TrainingPurpose.PREFERENCE).admitted
+        )
+
+    def test_generation_policy_identity_mismatch_rejects_rl(self) -> None:
+        item = valid_trajectory()
+        response = item.steps[0].policy_response
+        assert response is not None
+        provenance = response.generation_provenance
+        assert provenance is not None
+        provenance.policy_checkpoint = "different-checkpoint"
+        provenance.backend_version = "different-backend-version"
+        provenance.tokenizer_revision = "different-tokenizer-revision"
+
+        decision = decide_trainability(item)
+
+        reasons = decision.for_purpose(TrainingPurpose.ONLINE_RL).reasons
+        self.assertIn(
+            "online_rl_step_0_generation_policy_checkpoint_mismatch",
+            reasons,
+        )
+        self.assertIn(
+            "online_rl_step_0_generation_backend_version_mismatch",
+            reasons,
+        )
+        self.assertIn(
+            "online_rl_step_0_generation_tokenizer_revision_mismatch",
+            reasons,
+        )
+
+    def test_incomplete_sampled_token_evidence_rejects_rl(self) -> None:
+        item = valid_trajectory()
+        response = item.steps[0].policy_response
+        assert response is not None
+        response.usage.completion_tokens = 2
+
+        decision = decide_trainability(item)
+
+        self.assertIn(
+            "online_rl_step_0_generation_completion_token_count_mismatch",
+            decision.for_purpose(TrainingPurpose.ONLINE_RL).reasons,
+        )
 
     def test_rejected_execution_requires_failure_evidence(self) -> None:
         with self.assertRaises(ValidationError):
@@ -360,6 +498,27 @@ class GateTests(unittest.TestCase):
                 verifier_id="test",
                 verifier_version="1",
             )
+
+    def test_sampled_token_ids_and_logprobs_are_bounded(self) -> None:
+        for token in (
+            lambda: SampledToken(token_id=-1, logprob=-0.1),
+            lambda: SampledToken(token_id=1, logprob=0.1),
+            lambda: SampledToken(token_id=1, logprob=float("nan")),
+        ):
+            with self.subTest(token=token), self.assertRaises(ValidationError):
+                token()
+
+    def test_generation_provenance_cannot_claim_a_reconstructed_source(self) -> None:
+        item = valid_trajectory()
+        response = item.steps[0].policy_response
+        assert response is not None
+        provenance = response.generation_provenance
+        assert provenance is not None
+        payload = provenance.model_dump(mode="json")
+        payload["source"] = "reconstructed"
+
+        with self.assertRaises(ValidationError):
+            PolicyGenerationProvenance.model_validate(payload)
 
     def test_threshold_and_explicit_outcome_must_agree(self) -> None:
         with self.assertRaises(ValidationError):

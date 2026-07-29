@@ -2,7 +2,7 @@
 
 All notable changes are documented here.
 
-## 0.1.0 - Unreleased
+## 0.1.0a1 - Unreleased
 
 ### Added
 
@@ -31,6 +31,10 @@ All notable changes are documented here.
   mismatched, duplicated, or unknown observation inputs.
 - Sized-image constraints for observations and policy inputs, plus referential
   integrity for termination step IDs.
+- Observation-relative coordinate checks that prevent out-of-bounds or
+  unverifiable pointer actions from reaching an executor.
+- Native sampled-token provenance bound to exact policy, tokenizer, request,
+  and response identities for offline- and online-RL admission.
 - Offline rollout, trace validation, and schema export CLI commands.
 - JSON Schema contracts, unit tests, type checks, linting, and GitHub CI.
 
@@ -39,6 +43,8 @@ All notable changes are documented here.
 - Replaced `PolicyRequest.image_refs` with ordered, observation-linked
   `image_inputs`; earlier unreleased trace snapshots are not compatibility
   targets.
+- Replaced unbound response `logprobs` with a typed native generation-provenance
+  contract; generic API responses no longer qualify as RL trajectories.
 - Replaced the ambiguous `trainable + purposes` decision with one admission
   result and reason set per purpose.
 - Restricted dry-run static screenshot trajectories to analysis.

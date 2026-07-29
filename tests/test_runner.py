@@ -16,8 +16,11 @@ from cuaroll.adapters.models.opencua import (
     OpenCUAPromptBuilder,
 )
 from cuaroll.adapters.verifier import OfflineVerifier
-from cuaroll.core import EpisodeRunner
+from cuaroll.core import EpisodeRunner, raw_text_sha256
 from cuaroll.schema import (
+    Action,
+    Click,
+    CoordinateSpace,
     CUATrajectory,
     ExecutionResult,
     FailureDomain,
@@ -25,6 +28,8 @@ from cuaroll.schema import (
     HealthReport,
     HealthStatus,
     Observation,
+    Point,
+    PolicyGenerationProvenance,
     PolicyImageInput,
     PolicyImageRole,
     PolicyRequest,
@@ -32,6 +37,7 @@ from cuaroll.schema import (
     PolicySpec,
     RewardOutcome,
     RewardResult,
+    SampledToken,
     StepTrace,
     TaskSpec,
     TerminationKind,
@@ -78,6 +84,26 @@ class MismatchedPolicy:
         )
 
 
+class InvalidGenerationProvenancePolicy:
+    async def generate(self, request: PolicyRequest) -> PolicyResponse:
+        raw_text = "Action: click(10, 20)"
+        return PolicyResponse(
+            request_id=request.request_id,
+            raw_text=raw_text,
+            generation_provenance=PolicyGenerationProvenance(
+                policy_checkpoint="checkpoint-1",
+                backend="test-backend",
+                backend_version="1.2.3",
+                tokenizer_id="test-tokenizer",
+                tokenizer_revision="revision-1",
+                request_sha256="0" * 64,
+                raw_text_sha256=raw_text_sha256(raw_text),
+                sampled_tokens=[SampledToken(token_id=42, logprob=-0.1)],
+            ),
+            latency_ms=1,
+        )
+
+
 class CancellablePolicy:
     def __init__(self) -> None:
         self.started = asyncio.Event()
@@ -104,6 +130,15 @@ class BuggyParser:
         raise TypeError("internal parser bug")
 
 
+class FixedActionParser:
+    def __init__(self, action: Action) -> None:
+        self.action = action
+
+    def parse(self, response: PolicyResponse, observation: object) -> Action:
+        del response, observation
+        return self.action
+
+
 class InvalidProvenancePromptBuilder:
     def build(
         self,
@@ -120,6 +155,27 @@ class InvalidProvenancePromptBuilder:
                     artifact=observation.screenshot,
                     role=PolicyImageRole.CURRENT,
                     source_observation_id="obs_wrong",
+                )
+            ],
+        )
+
+
+class WrongModelPromptBuilder:
+    def build(
+        self,
+        task: TaskSpec,
+        observation: Observation,
+        history: Sequence[StepTrace],
+    ) -> PolicyRequest:
+        del task, history
+        return PolicyRequest(
+            model="different-model",
+            user_prompt="act",
+            image_inputs=[
+                PolicyImageInput(
+                    artifact=observation.screenshot,
+                    role=PolicyImageRole.CURRENT,
+                    source_observation_id=observation.observation_id,
                 )
             ],
         )
@@ -269,6 +325,7 @@ class RunnerTests(unittest.TestCase):
         prompt_builder: object | None = None,
         action_parser: object | None = None,
         verifier: object | None = None,
+        policy_spec: PolicySpec | None = None,
         trajectory_id: str = "traj_test",
     ) -> CUATrajectory:
         runner = EpisodeRunner(
@@ -282,7 +339,7 @@ class RunnerTests(unittest.TestCase):
         return asyncio.run(
             runner.run(
                 task=TaskSpec(task_id="task", instruction="click"),
-                policy=PolicySpec(policy_id="fake", model="fake"),
+                policy=policy_spec or PolicySpec(policy_id="fake", model="fake"),
                 recorder=EventRecorder(run_root, trajectory_id),
             )
         )
@@ -354,6 +411,48 @@ class RunnerTests(unittest.TestCase):
             )
             self.assertTrue(validate_run(run_root).valid)
 
+    def test_invalid_native_generation_provenance_is_not_executed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, base_environment = self._fixture(
+                directory,
+                CountingExecutionEnvironment,
+            )
+            assert isinstance(base_environment, CountingExecutionEnvironment)
+
+            trajectory = self._run(
+                run_root,
+                base_environment,
+                policy_backend=InvalidGenerationProvenancePolicy(),
+                policy_spec=PolicySpec(
+                    policy_id="fake",
+                    model="fake",
+                    checkpoint="checkpoint-1",
+                    backend="test-backend",
+                    backend_version="1.2.3",
+                    tokenizer_id="test-tokenizer",
+                    tokenizer_revision="revision-1",
+                ),
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(base_environment.execute_calls, 0)
+            self.assertIsNone(trajectory.steps[0].parsed_action)
+            self.assertIsNone(trajectory.steps[0].execution)
+            self.assertEqual(
+                trajectory.termination.failure.code,
+                "policy_generation_provenance_invalid",
+            )
+            self.assertEqual(
+                trajectory.termination.failure.domain,
+                FailureDomain.MODEL_SERVICE,
+            )
+            self.assertIn(
+                "generation_request_digest_mismatch",
+                trajectory.termination.failure.details["reasons"],
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
     def test_invalid_policy_image_provenance_is_not_sent_or_executed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run_root, base_environment = self._fixture(
@@ -387,6 +486,113 @@ class RunnerTests(unittest.TestCase):
                 trajectory.termination.failure.details["reasons"],
             )
             self.assertTrue(validate_run(run_root).valid)
+
+    def test_policy_request_model_mismatch_is_not_sent_or_executed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, base_environment = self._fixture(
+                directory,
+                CountingExecutionEnvironment,
+            )
+            assert isinstance(base_environment, CountingExecutionEnvironment)
+            policy = CountingPolicy()
+
+            trajectory = self._run(
+                run_root,
+                base_environment,
+                policy_backend=policy,
+                prompt_builder=WrongModelPromptBuilder(),
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(policy.generate_calls, 0)
+            self.assertEqual(base_environment.execute_calls, 0)
+            self.assertEqual(
+                trajectory.termination.failure.code,
+                "policy_request_model_mismatch",
+            )
+            self.assertEqual(
+                trajectory.termination.failure.domain,
+                FailureDomain.RUNTIME,
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_unsafe_coordinates_are_rejected_before_execution(self) -> None:
+        cases = (
+            (
+                Click(point=Point(x=-1, y=20)),
+                TerminationKind.POLICY_FAILURE,
+                FailureDomain.POLICY,
+                "action_coordinates_invalid",
+            ),
+            (
+                Click(point=Point(x=100, y=20)),
+                TerminationKind.POLICY_FAILURE,
+                FailureDomain.POLICY,
+                "action_coordinates_invalid",
+            ),
+            (
+                Click(
+                    point=Point(
+                        x=1.1,
+                        y=0.5,
+                        space=CoordinateSpace.NORMALIZED,
+                    )
+                ),
+                TerminationKind.POLICY_FAILURE,
+                FailureDomain.POLICY,
+                "action_coordinates_invalid",
+            ),
+            (
+                Click(
+                    point=Point(
+                        x=10,
+                        y=20,
+                        space=CoordinateSpace.LOGICAL_PIXELS,
+                    )
+                ),
+                TerminationKind.SYSTEM_FAILURE,
+                FailureDomain.RUNTIME,
+                "action_coordinate_geometry_unavailable",
+            ),
+        )
+        for action, termination_kind, failure_domain, failure_code in cases:
+            with (
+                self.subTest(action=action),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                run_root, base_environment = self._fixture(
+                    directory,
+                    CountingExecutionEnvironment,
+                )
+                assert isinstance(base_environment, CountingExecutionEnvironment)
+
+                trajectory = self._run(
+                    run_root,
+                    base_environment,
+                    action_parser=FixedActionParser(action),
+                )
+
+                assert trajectory.termination is not None
+                assert trajectory.termination.failure is not None
+                self.assertEqual(base_environment.execute_calls, 0)
+                self.assertIsNone(trajectory.steps[0].execution)
+                self.assertEqual(
+                    trajectory.termination.kind,
+                    termination_kind,
+                )
+                self.assertEqual(
+                    trajectory.termination.failure.domain,
+                    failure_domain,
+                )
+                self.assertEqual(
+                    trajectory.termination.failure.code,
+                    failure_code,
+                )
+                self.assertTrue(
+                    trajectory.termination.failure.details["reasons"]
+                )
+                self.assertTrue(validate_run(run_root).valid)
 
     def test_environment_port_failures_are_attributed_to_environment(self) -> None:
         cases = (

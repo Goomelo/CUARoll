@@ -5,6 +5,8 @@ The root `CUATrajectory` contains:
 - schema, configuration, policy, environment, and task provenance;
 - ordered `StepTrace` objects;
 - raw policy responses and parsed typed actions;
+- optional native sampled-token evidence bound to the behavior policy and
+  canonical request/response digests;
 - ordered policy image inputs, each carrying an artifact reference, semantic
   role, and source observation ID where applicable;
 - coordinate-space metadata;
@@ -44,6 +46,29 @@ digests. Exactly one input must have the `current` role, and its observation ID
 and artifact metadata must match the current `StepTrace`. Historical inputs
 must point to observations already captured by that trajectory, while auxiliary
 inputs remain explicitly labeled.
+
+Pointer actions are validated against that same current observation before
+execution and again at admission. Model-pixel bounds are
+`0 <= x < width, 0 <= y < height`; normalized coordinates use `[0, 1]`.
+Logical and physical coordinates require target-display geometry, which is not
+part of the v0.1 environment port, so they are rejected before execution.
+
+`PolicyResponse.generation_provenance` is optional because many remote APIs do
+not expose original token IDs, log probabilities, and immutable serving
+identity. When present, it must come from the native sampler and bind:
+
+- policy checkpoint and serving backend version;
+- tokenizer ID and revision;
+- the canonical `PolicyRequest` SHA-256;
+- the raw response text SHA-256;
+- each sampled token ID and its log probability.
+
+When `completion_tokens` is reported, its count must match the native sampled
+token evidence.
+
+Missing provenance does not invalidate a trace for analysis, SFT, or preference
+use. It does reject both RL purposes. Online-RL consumers must additionally
+re-check that the recorded behavior checkpoint is still their current policy.
 
 When `Termination.step_id` is present, it references a materialized
 `StepTrace`. Failures that occur while attempting to capture a new observation

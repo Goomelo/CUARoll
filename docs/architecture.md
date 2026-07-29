@@ -66,4 +66,9 @@ The static screenshot adapter never executes an action. It records
 `would_execute` evidence. Live macOS, OSWorld, and CUA-Gym adapters are separate
 milestones and must implement their own health checks and safety policies.
 
+Before any adapter receives a pointer action, the core validates normalized or
+model-pixel coordinates against the current observation. Target logical and
+physical pixels remain disabled until the environment port exposes attested
+display geometry; the runtime does not guess a DPI or transform.
+
 Consequently, static trajectories are admissible for analysis only.
