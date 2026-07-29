@@ -33,13 +33,21 @@ class TaskSpec(StrictModel):
 
 
 class ArtifactRef(StrictModel):
-    sha256: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     uri: str
-    media_type: str
+    media_type: str = Field(pattern=r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
     size_bytes: int = Field(ge=0)
     width: int | None = Field(default=None, ge=1)
     height: int | None = Field(default=None, ge=1)
     redacted: bool = False
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> ArtifactRef:
+        if self.uri != f"sha256:{self.sha256}":
+            raise ValueError("artifact URI and digest disagree")
+        if (self.width is None) != (self.height is None):
+            raise ValueError("artifact width and height must be supplied together")
+        return self
 
 
 class Observation(StrictModel):
@@ -108,9 +116,19 @@ class HealthReport(StrictModel):
     checked_at: datetime = Field(default_factory=utc_now)
     evidence: list[HealthEvidence] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def validate_health_evidence(self) -> HealthReport:
+        if self.status == HealthStatus.HEALTHY and any(
+            not item.ok for item in self.evidence
+        ):
+            raise ValueError("healthy report contains failing evidence")
+        return self
+
     @property
     def is_healthy(self) -> bool:
-        return self.status == HealthStatus.HEALTHY
+        return self.status == HealthStatus.HEALTHY and all(
+            item.ok for item in self.evidence
+        )
 
 
 class FailureDomain(str, Enum):

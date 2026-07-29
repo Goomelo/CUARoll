@@ -11,6 +11,9 @@ record trainable.
 - accepted live execution requires at least one executed event;
 - invalid verifier execution requires verifier failure evidence;
 - invalid verifier execution cannot assert a score or outcome;
+- artifact digests are lowercase SHA-256 values and must agree with their URI;
+- a `HEALTHY` report cannot contain failing probe evidence;
+- actions reject non-finite numbers and bound waits, durations, and scrolls;
 - each admission decision contains exactly one result for every purpose.
 
 ## Admission invariants
@@ -31,6 +34,10 @@ For any training purpose, the gate verifies:
 The analysis purpose is retained even when these checks fail. It is excluded
 from the `trainable` property.
 
+Request identity is also checked before parsing or execution. A stale response
+is a model-service failure and cannot produce a desktop side effect; the gate
+repeats the check as defense in depth.
+
 ## Failure attribution
 
 `PolicyOutputError` marks a recognized case where model output cannot be
@@ -46,10 +53,17 @@ learned as negative policy examples.
 - the full redacted final event is the source of the trajectory JSON;
 - granular step, reward, termination, and admission events match that
   projection;
-- referenced artifacts are rehashed from disk;
+- granular health and error events match projected health and incidents;
+- health summaries are derived consistently from their reports;
+- referenced artifacts are rehashed and checked for size, media type, and
+  raster dimensions where applicable;
 - event-only and trajectory-only orphans are rejected;
 - an interrupted final JSONL fragment is quarantined and reported;
+- a valid final JSON object missing its newline is repaired before append;
 - process-level locking serializes writers sharing a run directory.
+
+`event_log_tail_recovered` is recorder-level repair evidence and is deliberately
+excluded from episode incidents; it remains visible as an `ERROR` event.
 
 These invariants establish an auditable alpha contract. They do not yet provide
 environment state replay or guarantee production reliability.

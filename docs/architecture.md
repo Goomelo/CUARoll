@@ -46,6 +46,20 @@ The recorder also:
 - serializes writers with a process-level file lock;
 - recalculates artifact hashes during validation.
 
+## Known alpha persistence limits
+
+`events.jsonl` is one run-level file. Sequence recovery currently scans that
+file while holding the run lock, so repeated appends approach quadratic work
+and unrelated trajectories contend on the same lock. This is acceptable for
+the deterministic alpha workload, not for concurrent OSWorld rollout. Before
+that milestone, persistence should move to per-trajectory logs plus a run
+index, or to SQLite WAL.
+
+Validation reports a missing materialized trajectory even when an authoritative
+final event exists; automatic rematerialization is not implemented yet. Both
+changes require explicit storage-format and recovery semantics and are kept out
+of this invariant-hardening patch.
+
 ## v0.1 safety boundary
 
 The static screenshot adapter never executes an action. It records

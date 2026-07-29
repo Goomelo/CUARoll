@@ -2,7 +2,7 @@
 
 | Domain | Examples | Default training treatment |
 |---|---|---|
-| `policy` | invalid action, premature finish, wrong click | keep for preference/RL if verifier is valid |
+| `policy` | invalid action, premature finish, wrong click | invalid action is analysis-only in v0.1; executed failures may be admitted by purpose |
 | `environment` | reset failure, VM crash, stale image | reject |
 | `executor` | event injection failure, coordinate transform failure | reject |
 | `model_service` | HTTP timeout, server crash | reject and retry |
@@ -45,7 +45,9 @@ parse error is a policy failure.
 
 Valid policy failures with complete live execution evidence may be useful for
 preference or online RL. Missing actions, missing executions, dry-runs, or
-system incidents remain analysis-only.
+system incidents remain analysis-only. In particular, an invalid action output
+has no typed action or execution evidence and is therefore analysis-only in
+v0.1-alpha.
 
 The v0.1-alpha gate is deterministic and intentionally conservative. It
 produces one admission result with reasons for every purpose.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,6 +51,16 @@ class FailingPolicy:
     async def generate(self, request: PolicyRequest) -> PolicyResponse:
         del request
         raise TimeoutError("model server timed out")
+
+
+class MismatchedPolicy:
+    async def generate(self, request: PolicyRequest) -> PolicyResponse:
+        del request
+        return PolicyResponse(
+            request_id="req_stale",
+            raw_text="Action: click(10, 20)",
+            latency_ms=1,
+        )
 
 
 class CancellablePolicy:
@@ -111,6 +122,46 @@ class LiveStaticEnvironment(StaticScreenshotEnvironment):
             executed_events=[{"action": repr(action)}],
             latency_ms=1,
         )
+
+
+class CountingExecutionEnvironment(StaticScreenshotEnvironment):
+    def __init__(self, image_path: Path, artifact_store: LocalArtifactStore) -> None:
+        super().__init__(image_path, artifact_store)
+        self.execute_calls = 0
+
+    async def execute(self, handle: object, action: object) -> ExecutionResult:
+        self.execute_calls += 1
+        return await super().execute(handle, action)
+
+
+class AcquireFailEnvironment(StaticScreenshotEnvironment):
+    async def acquire(self, task: TaskSpec) -> object:
+        del task
+        raise OSError("VM lease unavailable")
+
+
+class ResetFailEnvironment(StaticScreenshotEnvironment):
+    async def reset(self, handle: object, task: TaskSpec) -> dict[str, object]:
+        del handle, task
+        raise OSError("snapshot reset failed")
+
+
+class ObserveFailEnvironment(StaticScreenshotEnvironment):
+    async def observe(self, handle: object) -> object:
+        del handle
+        raise OSError("screen capture failed")
+
+
+class PreflightHealthFailEnvironment(StaticScreenshotEnvironment):
+    def __init__(self, image_path: Path, artifact_store: LocalArtifactStore) -> None:
+        super().__init__(image_path, artifact_store)
+        self.health_calls = 0
+
+    async def health(self, handle: object) -> HealthReport:
+        self.health_calls += 1
+        if self.health_calls == 1:
+            raise OSError("health probe failed")
+        return await super().health(handle)
 
 
 class RejectedEnvironment(StaticScreenshotEnvironment):
@@ -237,6 +288,59 @@ class RunnerTests(unittest.TestCase):
             )
             self.assertTrue(validate_run(run_root).valid)
 
+    def test_mismatched_response_is_not_parsed_or_executed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, base_environment = self._fixture(
+                directory,
+                CountingExecutionEnvironment,
+            )
+            assert isinstance(base_environment, CountingExecutionEnvironment)
+
+            trajectory = self._run(
+                run_root,
+                base_environment,
+                policy_backend=MismatchedPolicy(),
+            )
+
+            assert trajectory.termination is not None
+            assert trajectory.termination.failure is not None
+            self.assertEqual(base_environment.execute_calls, 0)
+            self.assertIsNone(trajectory.steps[0].parsed_action)
+            self.assertIsNone(trajectory.steps[0].execution)
+            self.assertEqual(
+                trajectory.termination.failure.code,
+                "request_response_mismatch",
+            )
+            self.assertEqual(
+                trajectory.termination.failure.domain,
+                FailureDomain.MODEL_SERVICE,
+            )
+            self.assertTrue(validate_run(run_root).valid)
+
+    def test_environment_port_failures_are_attributed_to_environment(self) -> None:
+        cases = (
+            (AcquireFailEnvironment, "environment_acquire_failed"),
+            (ResetFailEnvironment, "environment_reset_failed"),
+            (ObserveFailEnvironment, "observation_capture_failed"),
+            (PreflightHealthFailEnvironment, "preflight_health_check_failed"),
+        )
+        for environment_type, expected_code in cases:
+            with (
+                self.subTest(environment=environment_type.__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                run_root, environment = self._fixture(directory, environment_type)
+                trajectory = self._run(run_root, environment)
+
+                assert trajectory.termination is not None
+                assert trajectory.termination.failure is not None
+                self.assertEqual(
+                    trajectory.termination.failure.domain,
+                    FailureDomain.ENVIRONMENT,
+                )
+                self.assertEqual(trajectory.termination.failure.code, expected_code)
+                self.assertTrue(validate_run(run_root).valid)
+
     def test_policy_output_error_and_parser_bug_are_distinguished(self) -> None:
         cases = (
             (PolicyFailureParser(), TerminationKind.POLICY_FAILURE, FailureDomain.POLICY),
@@ -328,6 +432,59 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(trajectory.health_summary.all_required_checks_healthy)
             self.assertEqual(trajectory.termination.kind, TerminationKind.SYSTEM_FAILURE)
             self.assertTrue(validate_run(run_root).valid)
+
+    def test_health_event_projection_divergence_is_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory)
+            self._run(run_root, environment)
+            events_path = run_root / "events.jsonl"
+            events = [
+                json.loads(line)
+                for line in events_path.read_text(encoding="utf-8").splitlines()
+            ]
+            final_health = next(
+                event
+                for event in events
+                if event["kind"] == "health_checked"
+                and event["payload"]["phase"] == "final"
+            )
+            final_health["payload"]["report"]["status"] = "degraded"
+            events_path.write_text(
+                "".join(json.dumps(event) + "\n" for event in events),
+                encoding="utf-8",
+            )
+
+            result = validate_run(run_root)
+
+            self.assertFalse(result.valid)
+            self.assertTrue(
+                any("health_checked differs" in error for error in result.errors),
+                result.errors,
+            )
+
+    def test_error_event_projection_divergence_is_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root, environment = self._fixture(directory, ReleaseFailEnvironment)
+            self._run(run_root, environment, verifier=SuccessVerifier())
+            events_path = run_root / "events.jsonl"
+            events = [
+                json.loads(line)
+                for line in events_path.read_text(encoding="utf-8").splitlines()
+            ]
+            error_event = next(event for event in events if event["kind"] == "error")
+            error_event["payload"]["message"] = "mutated incident"
+            events_path.write_text(
+                "".join(json.dumps(event) + "\n" for event in events),
+                encoding="utf-8",
+            )
+
+            result = validate_run(run_root)
+
+            self.assertFalse(result.valid)
+            self.assertTrue(
+                any("error events differ" in error for error in result.errors),
+                result.errors,
+            )
 
     def test_cancellation_finalizes_a_complete_trace_before_reraising(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

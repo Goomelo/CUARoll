@@ -1,8 +1,8 @@
 import unittest
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
-from cuaroll.schema import Action, Click, CoordinateSpace, Hotkey, Point
+from cuaroll.schema import Action, Click, CoordinateSpace, Hotkey, Point, Scroll, Wait
 
 
 class ActionSchemaTests(unittest.TestCase):
@@ -25,3 +25,14 @@ class ActionSchemaTests(unittest.TestCase):
         self.assertIsInstance(action, Hotkey)
         assert isinstance(action, Hotkey)
         self.assertEqual(action.keys, ["ctrl", "l"])
+
+    def test_non_finite_and_unbounded_actions_are_rejected(self) -> None:
+        for action in (
+            lambda: Point(x=float("inf"), y=1),
+            lambda: Scroll(delta=float("nan")),
+            lambda: Scroll(delta=100_001),
+            lambda: Wait(seconds=float("inf")),
+            lambda: Wait(seconds=61),
+        ):
+            with self.subTest(action=action), self.assertRaises(ValidationError):
+                action()
