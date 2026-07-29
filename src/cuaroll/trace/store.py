@@ -5,10 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -24,6 +27,9 @@ from cuaroll.schema import (
     EventKind,
     FailureDomain,
     FailureEvidence,
+    HealthReport,
+    HealthStatus,
+    HealthSummary,
 )
 from cuaroll.trace.redaction import SecretRedactor
 
@@ -98,13 +104,40 @@ def _exclusive_file_lock(path: Path) -> Iterator[None]:
 class LocalArtifactStore:
     """Content-addressed blobs rooted under one run directory."""
 
+    _DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
     def __init__(self, root: Path) -> None:
         self.root = root
         self.blob_root = root / "blobs" / "sha256"
         self.blob_root.mkdir(parents=True, exist_ok=True)
 
     def _path_for_digest(self, digest: str) -> Path:
-        return self.blob_root / digest[:2] / digest
+        if self._DIGEST_PATTERN.fullmatch(digest) is None:
+            raise ValueError("artifact digest must be 64 lowercase hexadecimal characters")
+        root = self.blob_root.resolve()
+        candidate = (root / digest[:2] / digest).resolve()
+        if not candidate.is_relative_to(root):
+            raise ValueError("artifact path escapes the content-addressed store")
+        return candidate
+
+    @staticmethod
+    def _metadata_matches(artifact: ArtifactRef, content: bytes) -> bool:
+        if len(content) != artifact.size_bytes:
+            return False
+        if not artifact.media_type.startswith("image/"):
+            return artifact.width is None and artifact.height is None
+        try:
+            with Image.open(BytesIO(content)) as image:
+                actual_width, actual_height = image.size
+                actual_media_type = Image.MIME.get(image.format or "")
+                image.verify()
+        except Exception:
+            return False
+        if actual_media_type != artifact.media_type:
+            return False
+        if artifact.width is not None and artifact.width != actual_width:
+            return False
+        return artifact.height is None or artifact.height == actual_height
 
     def put_bytes(
         self,
@@ -116,6 +149,17 @@ class LocalArtifactStore:
         redacted: bool = False,
     ) -> ArtifactRef:
         digest = hashlib.sha256(content).hexdigest()
+        artifact = ArtifactRef(
+            sha256=digest,
+            uri=f"sha256:{digest}",
+            media_type=media_type,
+            size_bytes=len(content),
+            width=width,
+            height=height,
+            redacted=redacted,
+        )
+        if not self._metadata_matches(artifact, content):
+            raise ValueError("artifact bytes do not match the declared metadata")
         destination = self._path_for_digest(digest)
         if not destination.exists():
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -125,15 +169,7 @@ class LocalArtifactStore:
                 os.fsync(handle.fileno())
                 temporary = Path(handle.name)
             os.replace(temporary, destination)
-        return ArtifactRef(
-            sha256=digest,
-            uri=f"sha256:{digest}",
-            media_type=media_type,
-            size_bytes=len(content),
-            width=width,
-            height=height,
-            redacted=redacted,
-        )
+        return artifact
 
     def put_image(self, path: Path, *, redacted: bool = False) -> ArtifactRef:
         content = path.read_bytes()
@@ -155,6 +191,8 @@ class LocalArtifactStore:
         actual = hashlib.sha256(content).hexdigest()
         if actual != artifact.sha256:
             raise ValueError(f"Artifact digest mismatch: expected {artifact.sha256}, got {actual}")
+        if not self._metadata_matches(artifact, content):
+            raise ValueError(f"Artifact metadata mismatch for {artifact.sha256}")
         return content
 
     def exists(self, artifact: ArtifactRef) -> bool:
@@ -168,8 +206,9 @@ class LocalArtifactStore:
             if not path.is_file():
                 missing.append(artifact.sha256)
                 continue
-            actual = hashlib.sha256(path.read_bytes()).hexdigest()
-            if actual != artifact.sha256:
+            content = path.read_bytes()
+            actual = hashlib.sha256(content).hexdigest()
+            if actual != artifact.sha256 or not self._metadata_matches(artifact, content):
                 mismatched.append(artifact.sha256)
         return ArtifactIntegrityReport(
             verified=not missing and not mismatched,
@@ -263,6 +302,8 @@ class EventRecorder:
             valid_bytes.append(raw_line if raw_line.endswith(b"\n") else raw_line + b"\n")
             if event.trajectory_id == self.trajectory_id:
                 last_sequence = max(last_sequence, event.sequence)
+        if raw_lines and not raw_lines[-1].endswith(b"\n"):
+            _atomic_write_text(self.events_path, b"".join(valid_bytes).decode("utf-8"))
         return last_sequence + 1, None
 
     def _append_unlocked(
@@ -443,6 +484,137 @@ def _compare_step_events(
     return errors
 
 
+def _expected_health_summary(trajectory: CUATrajectory) -> HealthSummary:
+    reports = [
+        report
+        for report in (
+            trajectory.preflight_health,
+            *(
+                report
+                for step in trajectory.steps
+                for report in (step.health_before, step.health_after)
+            ),
+            trajectory.final_health,
+        )
+        if report is not None
+    ]
+    non_healthy = [
+        report.status for report in reports if report.status != HealthStatus.HEALTHY
+    ]
+    return HealthSummary(
+        reports_checked=len(reports),
+        all_required_checks_healthy=bool(reports) and not non_healthy,
+        preflight_status=(
+            trajectory.preflight_health.status
+            if trajectory.preflight_health is not None
+            else None
+        ),
+        final_status=(
+            trajectory.final_health.status
+            if trajectory.final_health is not None
+            else None
+        ),
+        non_healthy_statuses=non_healthy,
+    )
+
+
+def _compare_health_events(
+    trajectory: CUATrajectory,
+    events: Sequence[EventEnvelope],
+) -> list[str]:
+    errors: list[str] = []
+    expected: dict[tuple[str, int | None], HealthReport] = {}
+    if trajectory.preflight_health is not None:
+        expected[("preflight", None)] = trajectory.preflight_health
+    if trajectory.final_health is not None:
+        expected[("final", None)] = trajectory.final_health
+    for step in trajectory.steps:
+        expected[("before_action", step.step_id)] = step.health_before
+        if step.health_after is not None:
+            expected[("after_action", step.step_id)] = step.health_after
+
+    actual: dict[tuple[str, int | None], HealthReport] = {}
+    for event in events:
+        if event.kind != EventKind.HEALTH_CHECKED:
+            continue
+        phase = event.payload.get("phase")
+        step_id = event.payload.get("step_id")
+        if not isinstance(phase, str) or (
+            step_id is not None and not isinstance(step_id, int)
+        ):
+            errors.append(
+                f"{trajectory.trajectory_id}: malformed health_checked event"
+            )
+            continue
+        key = (phase, step_id)
+        if key in actual:
+            errors.append(
+                f"{trajectory.trajectory_id}: duplicate health_checked event for {key}"
+            )
+            continue
+        try:
+            actual[key] = HealthReport.model_validate(event.payload.get("report"))
+        except Exception as exc:
+            errors.append(
+                f"{trajectory.trajectory_id}: invalid health_checked event for {key}: {exc}"
+            )
+
+    for key in sorted(expected.keys() | actual.keys(), key=str):
+        expected_report = expected.get(key)
+        actual_report = actual.get(key)
+        if expected_report is None:
+            errors.append(
+                f"{trajectory.trajectory_id}: orphan health_checked event for {key}"
+            )
+        elif actual_report is None:
+            errors.append(
+                f"{trajectory.trajectory_id}: missing health_checked event for {key}"
+            )
+        elif _canonical(expected_report) != _canonical(actual_report):
+            errors.append(
+                f"{trajectory.trajectory_id}: health_checked differs for {key}"
+            )
+
+    expected_summary = _expected_health_summary(trajectory)
+    if trajectory.health_summary is None:
+        if expected:
+            errors.append(f"{trajectory.trajectory_id}: health summary is missing")
+    elif _canonical(trajectory.health_summary) != _canonical(expected_summary):
+        errors.append(
+            f"{trajectory.trajectory_id}: health summary differs from health reports"
+        )
+    return errors
+
+
+def _compare_error_events(
+    trajectory: CUATrajectory,
+    events: Sequence[EventEnvelope],
+) -> list[str]:
+    errors: list[str] = []
+    event_incidents: list[FailureEvidence] = []
+    for event in events:
+        if event.kind != EventKind.ERROR:
+            continue
+        try:
+            failure = FailureEvidence.model_validate(event.payload)
+        except Exception as exc:
+            errors.append(
+                f"{trajectory.trajectory_id}: invalid error event payload: {exc}"
+            )
+            continue
+        # Tail recovery is recorder-level evidence, not an episode outcome.
+        if failure.code != "event_log_tail_recovered":
+            event_incidents.append(failure)
+
+    expected = Counter(_canonical(item) for item in trajectory.incidents)
+    actual = Counter(_canonical(item) for item in event_incidents)
+    if actual != expected:
+        errors.append(
+            f"{trajectory.trajectory_id}: error events differ from trajectory incidents"
+        )
+    return errors
+
+
 def validate_run(run_root: Path) -> TraceValidationResult:
     errors: list[str] = []
     events_path = run_root / "events.jsonl"
@@ -515,6 +687,8 @@ def validate_run(run_root: Path) -> TraceValidationResult:
         if _canonical(projected) != _canonical(materialized):
             errors.append(f"{trajectory_id}: event projection differs from trajectory file")
         errors.extend(_compare_step_events(materialized, trajectory_events))
+        errors.extend(_compare_health_events(materialized, trajectory_events))
+        errors.extend(_compare_error_events(materialized, trajectory_events))
 
         if materialized.trainability is not None:
             # Local import avoids a schema/trace/core import cycle during module load.

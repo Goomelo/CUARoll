@@ -21,6 +21,12 @@ All notable changes are documented here.
 - Primary termination outcomes plus non-overwriting secondary incidents.
 - Preflight, per-step, final, and summarized environment health.
 - Event-to-trajectory projection and semantic trace validation.
+- Pre-execution request/response identity checks that prevent stale model
+  responses from causing desktop side effects.
+- Strict artifact-reference validation, contained content-addressed paths, and
+  size/image metadata verification.
+- Health/error event projection checks and missing-final-newline recovery.
+- Environment-port failure attribution and finite, bounded action numerics.
 - Offline rollout, trace validation, and schema export CLI commands.
 - JSON Schema contracts, unit tests, type checks, linting, and GitHub CI.
 

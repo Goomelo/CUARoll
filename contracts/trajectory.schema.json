@@ -65,6 +65,7 @@
           "title": "Height"
         },
         "media_type": {
+          "pattern": "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$",
           "title": "Media Type",
           "type": "string"
         },
@@ -74,6 +75,7 @@
           "type": "boolean"
         },
         "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
           "title": "Sha256",
           "type": "string"
         },
@@ -154,6 +156,7 @@
         "dpi_scale": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0,
               "type": "number"
             },
             {
@@ -189,6 +192,7 @@
         "source_height": {
           "anyOf": [
             {
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -201,6 +205,7 @@
         "source_width": {
           "anyOf": [
             {
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -216,6 +221,7 @@
         "target_height": {
           "anyOf": [
             {
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -228,6 +234,7 @@
         "target_width": {
           "anyOf": [
             {
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -290,6 +297,7 @@
         "duration_s": {
           "anyOf": [
             {
+              "maximum": 60.0,
               "minimum": 0,
               "type": "number"
             },
@@ -690,6 +698,7 @@
         "duration_s": {
           "anyOf": [
             {
+              "maximum": 60.0,
               "minimum": 0,
               "type": "number"
             },
@@ -1098,6 +1107,8 @@
       "additionalProperties": false,
       "properties": {
         "delta": {
+          "maximum": 100000.0,
+          "minimum": -100000.0,
           "title": "Delta",
           "type": "number"
         },
@@ -1491,6 +1502,7 @@
         "interval_s": {
           "anyOf": [
             {
+              "maximum": 10.0,
               "minimum": 0,
               "type": "number"
             },
@@ -1522,6 +1534,7 @@
       "additionalProperties": false,
       "properties": {
         "seconds": {
+          "maximum": 60.0,
           "minimum": 0,
           "title": "Seconds",
           "type": "number"

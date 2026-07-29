@@ -13,6 +13,7 @@ from cuaroll.schema import (
     ExecutionResult,
     FailureDomain,
     FailureEvidence,
+    HealthEvidence,
     HealthReport,
     HealthStatus,
     HealthSummary,
@@ -106,6 +107,19 @@ def valid_trajectory() -> CUATrajectory:
 
 
 class GateTests(unittest.TestCase):
+    def test_healthy_report_cannot_contain_failing_evidence(self) -> None:
+        with self.assertRaises(ValidationError):
+            HealthReport(
+                status=HealthStatus.HEALTHY,
+                evidence=[
+                    HealthEvidence(
+                        probe="window_focus",
+                        ok=False,
+                        message="unexpected updater popup",
+                    )
+                ],
+            )
+
     def test_complete_live_success_is_admitted_by_purpose(self) -> None:
         decision = decide_trainability(valid_trajectory())
 

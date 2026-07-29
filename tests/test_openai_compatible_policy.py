@@ -4,9 +4,11 @@ import asyncio
 import json
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 
 import httpx
+from PIL import Image
 
 from cuaroll.adapters.policy import OpenAICompatiblePolicy
 from cuaroll.schema import PolicyRequest
@@ -40,7 +42,14 @@ class OpenAICompatiblePolicyTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             store = LocalArtifactStore(Path(directory))
-            artifact = store.put_bytes(b"png-bytes", media_type="image/png")
+            image_buffer = BytesIO()
+            Image.new("RGB", (2, 2), color="white").save(image_buffer, format="PNG")
+            artifact = store.put_bytes(
+                image_buffer.getvalue(),
+                media_type="image/png",
+                width=2,
+                height=2,
+            )
             policy = OpenAICompatiblePolicy(
                 base_url="http://model.local/v1",
                 artifact_store=store,

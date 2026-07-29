@@ -6,14 +6,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+from pydantic import ValidationError
+
 from cuaroll.core import decide_trainability
 from cuaroll.schema import (
     ArtifactIntegrityReport,
     ArtifactManifest,
+    ArtifactRef,
     CUATrajectory,
     EnvironmentSpec,
     EventEnvelope,
     EventKind,
+    FailureDomain,
+    FailureEvidence,
     PolicySpec,
     TaskSpec,
     Termination,
@@ -41,7 +47,12 @@ def _record_concurrently(
     for item in range(count):
         recorder.record(
             EventKind.ERROR,
-            {"worker_id": worker_id, "item": item},
+            FailureEvidence(
+                domain=FailureDomain.RUNTIME,
+                code=f"concurrent_writer_{worker_id}_{item}",
+                message="synthetic concurrent writer incident",
+                details={"worker_id": worker_id, "item": item},
+            ),
         )
 
 
@@ -52,7 +63,7 @@ def finalize_minimal_trace(
     instruction: str = "test",
 ) -> CUATrajectory:
     store = LocalArtifactStore(root)
-    artifact = store.put_bytes(b"image", media_type="image/png")
+    artifact = store.put_bytes(b"image", media_type="application/octet-stream")
     task = TaskSpec(task_id="task", instruction=instruction)
     policy = PolicySpec(policy_id="policy", model="model")
     recorder = EventRecorder(root, trajectory_id)
@@ -91,6 +102,27 @@ def finalize_minimal_trace(
 
 
 class TraceStoreTests(unittest.TestCase):
+    def test_artifact_reference_rejects_traversal_and_uri_mismatch(self) -> None:
+        with self.assertRaises(ValidationError):
+            ArtifactRef(
+                sha256="../../../../secret",
+                uri="anything",
+                media_type="image/png",
+                size_bytes=1,
+            )
+        with self.assertRaises(ValidationError):
+            ArtifactRef(
+                sha256="a" * 64,
+                uri=f"sha256:{'b' * 64}",
+                media_type="image/png",
+                size_bytes=1,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = LocalArtifactStore(Path(directory))
+            with self.assertRaisesRegex(ValueError, "64 lowercase hexadecimal"):
+                store._path_for_digest("../../../../secret")
+
     def test_content_addressing_deduplicates_blobs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tmp_path = Path(directory)
@@ -104,6 +136,29 @@ class TraceStoreTests(unittest.TestCase):
                 len(list((tmp_path / "blobs" / "sha256").rglob(first.sha256))),
                 1,
             )
+
+    def test_artifact_size_and_image_metadata_are_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tmp_path = Path(directory)
+            store = LocalArtifactStore(tmp_path)
+            with self.assertRaisesRegex(ValueError, "declared metadata"):
+                store.put_bytes(b"not-an-image", media_type="image/png")
+            binary = store.put_bytes(
+                b"payload",
+                media_type="application/octet-stream",
+            )
+            wrong_size = binary.model_copy(update={"size_bytes": binary.size_bytes + 1})
+            self.assertFalse(store.verify([wrong_size]).verified)
+            with self.assertRaisesRegex(ValueError, "metadata mismatch"):
+                store.read_bytes(wrong_size)
+
+            image_path = tmp_path / "screen.png"
+            Image.new("RGB", (10, 8), color="white").save(image_path)
+            image = store.put_image(image_path)
+            wrong_dimensions = image.model_copy(update={"width": 11})
+            wrong_media_type = image.model_copy(update={"media_type": "image/jpeg"})
+            self.assertFalse(store.verify([wrong_dimensions]).verified)
+            self.assertFalse(store.verify([wrong_media_type]).verified)
 
     def test_finalized_trace_is_projected_from_authoritative_event(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -196,6 +251,39 @@ class TraceStoreTests(unittest.TestCase):
                 (tmp_path / "events.jsonl").read_text(encoding="utf-8"),
             )
             self.assertTrue(validate_run(tmp_path).valid)
+
+    def test_valid_json_tail_without_newline_is_repaired_before_append(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tmp_path = Path(directory)
+            recorder = EventRecorder(tmp_path, "traj_test")
+            recorder.record(
+                EventKind.ERROR,
+                FailureEvidence(
+                    domain=FailureDomain.RUNTIME,
+                    code="first",
+                    message="first event",
+                ),
+            )
+            events_path = tmp_path / "events.jsonl"
+            events_path.write_bytes(events_path.read_bytes().rstrip(b"\n"))
+
+            recorder.record(
+                EventKind.ERROR,
+                FailureEvidence(
+                    domain=FailureDomain.RUNTIME,
+                    code="second",
+                    message="second event",
+                ),
+            )
+
+            raw = events_path.read_bytes()
+            self.assertTrue(raw.endswith(b"\n"))
+            events = [
+                EventEnvelope.model_validate_json(line)
+                for line in raw.splitlines()
+                if line
+            ]
+            self.assertEqual([event.sequence for event in events], [0, 1])
 
     def test_artifact_tampering_is_detected_by_rehashing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -314,6 +402,16 @@ class TraceStoreTests(unittest.TestCase):
                     checked_artifacts=0,
                 ),
             )
+            trajectory.incidents = [
+                FailureEvidence.model_validate(event["payload"])
+                for event in (
+                    json.loads(line)
+                    for line in (tmp_path / "events.jsonl")
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                )
+                if event["kind"] == EventKind.ERROR.value
+            ]
             trajectory.trainability = decide_trainability(trajectory)
             recorder.record(
                 EventKind.EPISODE_TERMINATED,

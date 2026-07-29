@@ -84,6 +84,7 @@
         "duration_s": {
           "anyOf": [
             {
+              "maximum": 60.0,
               "minimum": 0,
               "type": "number"
             },
@@ -202,6 +203,7 @@
         "duration_s": {
           "anyOf": [
             {
+              "maximum": 60.0,
               "minimum": 0,
               "type": "number"
             },
@@ -255,6 +257,8 @@
       "additionalProperties": false,
       "properties": {
         "delta": {
+          "maximum": 100000.0,
+          "minimum": -100000.0,
           "title": "Delta",
           "type": "number"
         },
@@ -288,6 +292,7 @@
         "interval_s": {
           "anyOf": [
             {
+              "maximum": 10.0,
               "minimum": 0,
               "type": "number"
             },
@@ -319,6 +324,7 @@
       "additionalProperties": false,
       "properties": {
         "seconds": {
+          "maximum": 60.0,
           "minimum": 0,
           "title": "Seconds",
           "type": "number"

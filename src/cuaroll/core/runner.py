@@ -78,25 +78,15 @@ class EpisodeRunner:
         cancellation: asyncio.CancelledError | None = None
 
         try:
-            handle = await self.environment.acquire(task)
-            recorder.record(
-                EventKind.ENVIRONMENT_ACQUIRED,
-                {"environment": self.environment.spec},
-            )
-            reset_result = await self.environment.reset(handle, task)
-            recorder.record(EventKind.ENVIRONMENT_RESET, reset_result)
-
-            trajectory.preflight_health = await self.environment.health(handle)
-            recorder.record(
-                EventKind.HEALTH_CHECKED,
-                {"phase": "preflight", "report": trajectory.preflight_health},
-            )
-            if not trajectory.preflight_health.is_healthy:
+            try:
+                handle = await self.environment.acquire(task)
+            except Exception as exc:
                 failure = FailureEvidence(
                     domain=FailureDomain.ENVIRONMENT,
-                    code="preflight_unhealthy",
-                    message="Environment failed the preflight health check",
+                    code="environment_acquire_failed",
+                    message=str(exc),
                     retriable=True,
+                    details={"exception_type": type(exc).__name__},
                 )
                 self._record_failure(
                     trajectory,
@@ -104,7 +94,81 @@ class EpisodeRunner:
                     failure,
                     termination_kind=TerminationKind.SYSTEM_FAILURE,
                 )
-            else:
+            if handle is not None and trajectory.termination is None:
+                recorder.record(
+                    EventKind.ENVIRONMENT_ACQUIRED,
+                    {"environment": self.environment.spec},
+                )
+                try:
+                    reset_result = await self.environment.reset(handle, task)
+                except Exception as exc:
+                    failure = FailureEvidence(
+                        domain=FailureDomain.ENVIRONMENT,
+                        code="environment_reset_failed",
+                        message=str(exc),
+                        retriable=True,
+                        details={"exception_type": type(exc).__name__},
+                    )
+                    self._record_failure(
+                        trajectory,
+                        recorder,
+                        failure,
+                        termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    )
+                else:
+                    recorder.record(EventKind.ENVIRONMENT_RESET, reset_result)
+
+            if handle is not None and trajectory.termination is None:
+                try:
+                    trajectory.preflight_health = await self.environment.health(handle)
+                except Exception as exc:
+                    failure = FailureEvidence(
+                        domain=FailureDomain.ENVIRONMENT,
+                        code="preflight_health_check_failed",
+                        message=str(exc),
+                        retriable=True,
+                        details={"exception_type": type(exc).__name__},
+                    )
+                    trajectory.preflight_health = HealthReport(
+                        status=HealthStatus.UNKNOWN,
+                        evidence=[
+                            HealthEvidence(
+                                probe="preflight_health",
+                                ok=False,
+                                message=str(exc),
+                            )
+                        ],
+                    )
+                    recorder.record(
+                        EventKind.HEALTH_CHECKED,
+                        {"phase": "preflight", "report": trajectory.preflight_health},
+                    )
+                    self._record_failure(
+                        trajectory,
+                        recorder,
+                        failure,
+                        termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    )
+                else:
+                    recorder.record(
+                        EventKind.HEALTH_CHECKED,
+                        {"phase": "preflight", "report": trajectory.preflight_health},
+                    )
+                    if not trajectory.preflight_health.is_healthy:
+                        failure = FailureEvidence(
+                            domain=FailureDomain.ENVIRONMENT,
+                            code="preflight_unhealthy",
+                            message="Environment failed the preflight health check",
+                            retriable=True,
+                        )
+                        self._record_failure(
+                            trajectory,
+                            recorder,
+                            failure,
+                            termination_kind=TerminationKind.SYSTEM_FAILURE,
+                        )
+
+            if handle is not None and trajectory.termination is None:
                 await self._run_steps(trajectory, recorder, handle)
 
             if trajectory.termination is None:
@@ -114,7 +178,10 @@ class EpisodeRunner:
                     step_id=max(len(trajectory.steps) - 1, 0),
                 )
 
-            if trajectory.termination.kind != TerminationKind.SYSTEM_FAILURE:
+            if (
+                handle is not None
+                and trajectory.termination.kind != TerminationKind.SYSTEM_FAILURE
+            ):
                 await self._run_verifier(trajectory, recorder, task, handle)
 
         except asyncio.CancelledError as exc:
@@ -420,7 +487,24 @@ class EpisodeRunner:
     ) -> None:
         for step_id in range(self.max_steps):
             capture_started = time.perf_counter()
-            observation = await self.environment.observe(handle)
+            try:
+                observation = await self.environment.observe(handle)
+            except Exception as exc:
+                failure = FailureEvidence(
+                    domain=FailureDomain.ENVIRONMENT,
+                    code="observation_capture_failed",
+                    message=str(exc),
+                    retriable=True,
+                    details={"exception_type": type(exc).__name__},
+                )
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
             capture_ms = (time.perf_counter() - capture_started) * 1000
             if all(
                 existing.sha256 != observation.screenshot.sha256
@@ -534,6 +618,26 @@ class EpisodeRunner:
                     message=str(exc),
                     retriable=True,
                     details={"exception_type": type(exc).__name__},
+                )
+                step.failure = failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
+
+            if response.request_id != request.request_id:
+                failure = FailureEvidence(
+                    domain=FailureDomain.MODEL_SERVICE,
+                    code="request_response_mismatch",
+                    message=(
+                        f"Expected response for {request.request_id}, "
+                        f"got {response.request_id}"
+                    ),
+                    retriable=True,
                 )
                 step.failure = failure
                 self._record_failure(
