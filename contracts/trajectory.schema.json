@@ -1,5 +1,39 @@
 {
   "$defs": {
+    "ArtifactIntegrityReport": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_artifacts": {
+          "minimum": 0,
+          "title": "Checked Artifacts",
+          "type": "integer"
+        },
+        "mismatched": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Mismatched",
+          "type": "array"
+        },
+        "missing": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing",
+          "type": "array"
+        },
+        "verified": {
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verified",
+        "checked_artifacts"
+      ],
+      "title": "ArtifactIntegrityReport",
+      "type": "object"
+    },
     "ArtifactManifest": {
       "additionalProperties": false,
       "properties": {
@@ -551,6 +585,55 @@
       "title": "HealthStatus",
       "type": "string"
     },
+    "HealthSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "all_required_checks_healthy": {
+          "title": "All Required Checks Healthy",
+          "type": "boolean"
+        },
+        "final_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HealthStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "non_healthy_statuses": {
+          "items": {
+            "$ref": "#/$defs/HealthStatus"
+          },
+          "title": "Non Healthy Statuses",
+          "type": "array"
+        },
+        "preflight_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HealthStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reports_checked": {
+          "minimum": 0,
+          "title": "Reports Checked",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reports_checked",
+        "all_required_checks_healthy"
+      ],
+      "title": "HealthSummary",
+      "type": "object"
+    },
     "Hotkey": {
       "additionalProperties": false,
       "properties": {
@@ -786,6 +869,21 @@
           "title": "Latency Ms",
           "type": "number"
         },
+        "logprobs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Logprobs"
+        },
         "provider_metadata": {
           "additionalProperties": true,
           "title": "Provider Metadata",
@@ -874,6 +972,41 @@
       "title": "PolicySpec",
       "type": "object"
     },
+    "PurposeAdmission": {
+      "additionalProperties": false,
+      "properties": {
+        "admitted": {
+          "title": "Admitted",
+          "type": "boolean"
+        },
+        "purpose": {
+          "$ref": "#/$defs/TrainingPurpose"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "purpose",
+        "admitted"
+      ],
+      "title": "PurposeAdmission",
+      "type": "object"
+    },
+    "RewardOutcome": {
+      "enum": [
+        "success",
+        "partial",
+        "failure",
+        "unknown"
+      ],
+      "title": "RewardOutcome",
+      "type": "string"
+    },
     "RewardResult": {
       "additionalProperties": false,
       "properties": {
@@ -916,6 +1049,9 @@
           ],
           "default": null
         },
+        "outcome": {
+          "$ref": "#/$defs/RewardOutcome"
+        },
         "score": {
           "anyOf": [
             {
@@ -928,6 +1064,18 @@
           "default": null,
           "title": "Score"
         },
+        "success_threshold": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success Threshold"
+        },
         "verifier_id": {
           "title": "Verifier Id",
           "type": "string"
@@ -939,6 +1087,7 @@
       },
       "required": [
         "execution_valid",
+        "outcome",
         "verifier_id",
         "verifier_version"
       ],
@@ -1126,7 +1275,15 @@
           "title": "Parsed Action"
         },
         "policy_request": {
-          "$ref": "#/$defs/PolicyRequest"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "policy_response": {
           "anyOf": [
@@ -1151,7 +1308,6 @@
       "required": [
         "step_id",
         "observation",
-        "policy_request",
         "health_before"
       ],
       "title": "StepTrace",
@@ -1289,33 +1445,21 @@
     "TrainabilityDecision": {
       "additionalProperties": false,
       "properties": {
+        "admissions": {
+          "items": {
+            "$ref": "#/$defs/PurposeAdmission"
+          },
+          "title": "Admissions",
+          "type": "array"
+        },
         "policy_failure": {
           "default": false,
           "title": "Policy Failure",
           "type": "boolean"
         },
-        "purposes": {
-          "items": {
-            "$ref": "#/$defs/TrainingPurpose"
-          },
-          "title": "Purposes",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "reasons": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Reasons",
-          "type": "array"
-        },
         "system_failure": {
           "default": false,
           "title": "System Failure",
-          "type": "boolean"
-        },
-        "trainable": {
-          "title": "Trainable",
           "type": "boolean"
         },
         "verifier_valid": {
@@ -1325,13 +1469,14 @@
         }
       },
       "required": [
-        "trainable"
+        "admissions"
       ],
       "title": "TrainabilityDecision",
       "type": "object"
     },
     "TrainingPurpose": {
       "enum": [
+        "analysis",
         "sft",
         "preference",
         "offline_rl",
@@ -1397,6 +1542,17 @@
   },
   "additionalProperties": false,
   "properties": {
+    "artifact_integrity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ArtifactIntegrityReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "artifact_manifest": {
       "$ref": "#/$defs/ArtifactManifest"
     },
@@ -1419,6 +1575,17 @@
     },
     "environment": {
       "$ref": "#/$defs/EnvironmentSpec"
+    },
+    "final_health": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HealthReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "finalized_at": {
       "anyOf": [
@@ -1445,8 +1612,37 @@
       "default": null,
       "title": "Git Commit"
     },
+    "health_summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HealthSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "incidents": {
+      "items": {
+        "$ref": "#/$defs/FailureEvidence"
+      },
+      "title": "Incidents",
+      "type": "array"
+    },
     "policy": {
       "$ref": "#/$defs/PolicySpec"
+    },
+    "preflight_health": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HealthReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "reward": {
       "anyOf": [
@@ -1471,17 +1667,6 @@
       },
       "title": "Steps",
       "type": "array"
-    },
-    "system_health": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/HealthReport"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
     },
     "task": {
       "$ref": "#/$defs/TaskSpec"

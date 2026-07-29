@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from cuaroll.schema.action import Action, CoordinateTransform
 from cuaroll.schema.version import SCHEMA_VERSION
@@ -22,7 +22,7 @@ def new_id(prefix: str) -> str:
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class TaskSpec(StrictModel):
@@ -84,6 +84,7 @@ class PolicyResponse(StrictModel):
     raw_text: str
     finish_reason: str | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
+    logprobs: list[float] | None = None
     latency_ms: float = Field(ge=0)
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -138,15 +139,52 @@ class ExecutionResult(StrictModel):
     latency_ms: float = Field(default=0, ge=0)
     failure: FailureEvidence | None = None
 
+    @model_validator(mode="after")
+    def validate_execution_state(self) -> ExecutionResult:
+        if not self.accepted and self.failure is None:
+            raise ValueError("rejected execution requires failure evidence")
+        if self.accepted and self.failure is not None:
+            raise ValueError("accepted execution cannot contain failure evidence")
+        if self.accepted and not self.dry_run and not self.executed_events:
+            raise ValueError("live accepted execution requires executed event evidence")
+        return self
+
+
+class RewardOutcome(str, Enum):
+    SUCCESS = "success"
+    PARTIAL = "partial"
+    FAILURE = "failure"
+    UNKNOWN = "unknown"
+
 
 class RewardResult(StrictModel):
     execution_valid: bool
     score: float | None = None
+    outcome: RewardOutcome
+    success_threshold: float | None = None
     components: dict[str, float | bool | str] = Field(default_factory=dict)
     verifier_id: str
     verifier_version: str
     evidence_refs: list[str] = Field(default_factory=list)
     failure: FailureEvidence | None = None
+
+    @model_validator(mode="after")
+    def validate_reward_state(self) -> RewardResult:
+        if not self.execution_valid:
+            if self.failure is None:
+                raise ValueError("invalid verifier execution requires failure evidence")
+            if self.outcome != RewardOutcome.UNKNOWN or self.score is not None:
+                raise ValueError("invalid verifier execution cannot assert an outcome or score")
+        elif self.failure is not None:
+            raise ValueError("valid verifier execution cannot contain failure evidence")
+        if self.success_threshold is not None:
+            if self.score is None:
+                raise ValueError("a success threshold requires a numeric score")
+            threshold_says_success = self.score >= self.success_threshold
+            outcome_says_success = self.outcome == RewardOutcome.SUCCESS
+            if threshold_says_success != outcome_says_success:
+                raise ValueError("score, success threshold, and outcome are inconsistent")
+        return self
 
 
 class StepTiming(StrictModel):
@@ -176,7 +214,7 @@ class StepTiming(StrictModel):
 class StepTrace(StrictModel):
     step_id: int = Field(ge=0)
     observation: Observation
-    policy_request: PolicyRequest
+    policy_request: PolicyRequest | None = None
     policy_response: PolicyResponse | None = None
     parsed_action: Action | None = None
     execution: ExecutionResult | None = None
@@ -203,19 +241,62 @@ class Termination(StrictModel):
 
 
 class TrainingPurpose(str, Enum):
+    ANALYSIS = "analysis"
     SFT = "sft"
     PREFERENCE = "preference"
     OFFLINE_RL = "offline_rl"
     ONLINE_RL = "online_rl"
 
 
-class TrainabilityDecision(StrictModel):
-    trainable: bool
-    purposes: set[TrainingPurpose] = Field(default_factory=set)
+class PurposeAdmission(StrictModel):
+    purpose: TrainingPurpose
+    admitted: bool
     reasons: list[str] = Field(default_factory=list)
+
+
+class TrainabilityDecision(StrictModel):
+    admissions: list[PurposeAdmission]
     policy_failure: bool = False
     system_failure: bool = False
     verifier_valid: bool = False
+
+    @model_validator(mode="after")
+    def validate_unique_purposes(self) -> TrainabilityDecision:
+        purposes = [admission.purpose for admission in self.admissions]
+        if len(purposes) != len(set(purposes)):
+            raise ValueError("each trajectory purpose must have exactly one admission")
+        if set(purposes) != set(TrainingPurpose):
+            raise ValueError("admissions must cover every trajectory purpose")
+        return self
+
+    def for_purpose(self, purpose: TrainingPurpose) -> PurposeAdmission:
+        return next(item for item in self.admissions if item.purpose == purpose)
+
+    @property
+    def trainable(self) -> bool:
+        return any(
+            item.admitted and item.purpose != TrainingPurpose.ANALYSIS
+            for item in self.admissions
+        )
+
+    @property
+    def purposes(self) -> set[TrainingPurpose]:
+        return {
+            item.purpose
+            for item in self.admissions
+            if item.admitted and item.purpose != TrainingPurpose.ANALYSIS
+        }
+
+    @property
+    def reasons(self) -> list[str]:
+        return sorted(
+            {
+                reason
+                for item in self.admissions
+                if item.purpose != TrainingPurpose.ANALYSIS
+                for reason in item.reasons
+            }
+        )
 
 
 class EnvironmentSpec(StrictModel):
@@ -232,6 +313,21 @@ class ArtifactManifest(StrictModel):
     artifacts: list[ArtifactRef] = Field(default_factory=list)
 
 
+class ArtifactIntegrityReport(StrictModel):
+    verified: bool
+    checked_artifacts: int = Field(ge=0)
+    missing: list[str] = Field(default_factory=list)
+    mismatched: list[str] = Field(default_factory=list)
+
+
+class HealthSummary(StrictModel):
+    reports_checked: int = Field(ge=0)
+    all_required_checks_healthy: bool
+    preflight_status: HealthStatus | None = None
+    final_status: HealthStatus | None = None
+    non_healthy_statuses: list[HealthStatus] = Field(default_factory=list)
+
+
 class CUATrajectory(StrictModel):
     schema_version: Literal["0.1.0"] = SCHEMA_VERSION
     trajectory_id: str = Field(default_factory=lambda: new_id("traj"))
@@ -243,8 +339,12 @@ class CUATrajectory(StrictModel):
     steps: list[StepTrace] = Field(default_factory=list)
     reward: RewardResult | None = None
     termination: Termination | None = None
-    system_health: HealthReport | None = None
+    incidents: list[FailureEvidence] = Field(default_factory=list)
+    preflight_health: HealthReport | None = None
+    final_health: HealthReport | None = None
+    health_summary: HealthSummary | None = None
     trainability: TrainabilityDecision | None = None
     artifact_manifest: ArtifactManifest = Field(default_factory=ArtifactManifest)
+    artifact_integrity: ArtifactIntegrityReport | None = None
     git_commit: str | None = None
     config_hash: str | None = None

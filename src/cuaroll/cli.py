@@ -26,7 +26,7 @@ from cuaroll.trace import EventRecorder, LocalArtifactStore, validate_run
 
 app = typer.Typer(
     name="cuaroll",
-    help="Trusted trajectories for computer-use agents.",
+    help="Evidence-aware trajectories for computer-use agents.",
     no_args_is_help=True,
 )
 
@@ -149,7 +149,7 @@ def trace_validate(
         typer.Argument(exists=True, file_okay=False, dir_okay=True, readable=True),
     ],
 ) -> None:
-    """Validate event order, finalized trajectories, and referenced artifacts."""
+    """Validate lifecycle, projections, admission evidence, and artifacts."""
 
     result = validate_run(run_root)
     typer.echo(result.model_dump_json(indent=2))

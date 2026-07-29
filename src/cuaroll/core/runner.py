@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import timezone
 
+from cuaroll.core.errors import PolicyOutputError
 from cuaroll.core.gate import decide_trainability
 from cuaroll.core.ports import (
     ActionParser,
@@ -19,9 +21,12 @@ from cuaroll.schema import (
     FailureDomain,
     FailureEvidence,
     Finish,
+    HealthEvidence,
     HealthReport,
     HealthStatus,
+    HealthSummary,
     PolicySpec,
+    RewardOutcome,
     RewardResult,
     StepTiming,
     StepTrace,
@@ -34,7 +39,7 @@ from cuaroll.trace import EventRecorder
 
 
 class EpisodeRunner:
-    """Run one policy in one environment and finalize a trustworthy trajectory."""
+    """Run one policy in one environment and finalize an auditable trajectory."""
 
     def __init__(
         self,
@@ -70,27 +75,34 @@ class EpisodeRunner:
         )
         recorder.record(EventKind.EPISODE_STARTED, {"task": task, "policy": policy})
         handle = None
-        last_health: HealthReport | None = None
+        cancellation: asyncio.CancelledError | None = None
 
         try:
             handle = await self.environment.acquire(task)
-            recorder.record(EventKind.ENVIRONMENT_ACQUIRED, {"environment": self.environment.spec})
+            recorder.record(
+                EventKind.ENVIRONMENT_ACQUIRED,
+                {"environment": self.environment.spec},
+            )
             reset_result = await self.environment.reset(handle, task)
             recorder.record(EventKind.ENVIRONMENT_RESET, reset_result)
 
-            last_health = await self.environment.health(handle)
-            recorder.record(EventKind.HEALTH_CHECKED, {"phase": "preflight", "report": last_health})
-            if not last_health.is_healthy:
+            trajectory.preflight_health = await self.environment.health(handle)
+            recorder.record(
+                EventKind.HEALTH_CHECKED,
+                {"phase": "preflight", "report": trajectory.preflight_health},
+            )
+            if not trajectory.preflight_health.is_healthy:
                 failure = FailureEvidence(
                     domain=FailureDomain.ENVIRONMENT,
                     code="preflight_unhealthy",
                     message="Environment failed the preflight health check",
                     retriable=True,
                 )
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SYSTEM_FAILURE,
-                    reason=failure.code,
-                    failure=failure,
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
                 )
             else:
                 await self._run_steps(trajectory, recorder, handle)
@@ -103,44 +115,24 @@ class EpisodeRunner:
                 )
 
             if trajectory.termination.kind != TerminationKind.SYSTEM_FAILURE:
-                try:
-                    trajectory.reward = await self.verifier.evaluate(task, handle)
-                except Exception as exc:
-                    failure = FailureEvidence(
-                        domain=FailureDomain.VERIFIER,
-                        code="verifier_exception",
-                        message=str(exc),
-                        retriable=True,
-                    )
-                    trajectory.reward = RewardResult(
-                        execution_valid=False,
-                        score=None,
-                        verifier_id=type(self.verifier).__name__,
-                        verifier_version="unknown",
-                        failure=failure,
-                    )
-                    trajectory.termination = Termination(
-                        kind=TerminationKind.SYSTEM_FAILURE,
-                        reason=failure.code,
-                        step_id=max(len(trajectory.steps) - 1, 0),
-                        failure=failure,
-                    )
-                recorder.record(EventKind.VERIFIER_RAN, trajectory.reward)
+                await self._run_verifier(trajectory, recorder, task, handle)
 
-            if (
-                trajectory.reward is not None
-                and trajectory.reward.execution_valid
-                and trajectory.reward.score is not None
-                and trajectory.reward.score > 0
-                and trajectory.termination.kind
-                not in {TerminationKind.SYSTEM_FAILURE, TerminationKind.POLICY_FAILURE}
-            ):
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SUCCESS,
-                    reason="verifier returned a positive score",
-                    step_id=max(len(trajectory.steps) - 1, 0),
-                )
-
+        except asyncio.CancelledError as exc:
+            cancellation = exc
+            failure = FailureEvidence(
+                domain=FailureDomain.RUNTIME,
+                code="episode_cancelled",
+                message="Episode execution was cancelled",
+                retriable=True,
+            )
+            trajectory.incidents.append(failure)
+            trajectory.termination = Termination(
+                kind=TerminationKind.CANCELLED,
+                reason=failure.code,
+                step_id=max(len(trajectory.steps) - 1, 0) if trajectory.steps else None,
+                failure=failure,
+            )
+            recorder.record(EventKind.ERROR, failure)
         except Exception as exc:
             failure = FailureEvidence(
                 domain=FailureDomain.RUNTIME,
@@ -149,6 +141,215 @@ class EpisodeRunner:
                 retriable=True,
                 details={"exception_type": type(exc).__name__},
             )
+            self._record_failure(
+                trajectory,
+                recorder,
+                failure,
+                termination_kind=TerminationKind.SYSTEM_FAILURE,
+                step_id=max(len(trajectory.steps) - 1, 0) if trajectory.steps else None,
+            )
+        finally:
+            if handle is not None:
+                try:
+                    await self._capture_final_health(trajectory, recorder, handle)
+                except asyncio.CancelledError as exc:
+                    cancellation = cancellation or exc
+                    failure = FailureEvidence(
+                        domain=FailureDomain.RUNTIME,
+                        code="final_health_check_cancelled",
+                        message="Cancellation interrupted the final health check",
+                        retriable=True,
+                    )
+                    trajectory.final_health = HealthReport(
+                        status=HealthStatus.UNKNOWN,
+                        evidence=[
+                            HealthEvidence(
+                                probe="final_health",
+                                ok=False,
+                                message=failure.message,
+                            )
+                        ],
+                    )
+                    trajectory.incidents.append(failure)
+                    recorder.record(EventKind.ERROR, failure)
+                try:
+                    await self.environment.release(handle)
+                except asyncio.CancelledError as exc:
+                    cancellation = cancellation or exc
+                    failure = FailureEvidence(
+                        domain=FailureDomain.ENVIRONMENT,
+                        code="environment_release_cancelled",
+                        message="Cancellation interrupted environment release",
+                        retriable=True,
+                    )
+                    trajectory.incidents.append(failure)
+                    recorder.record(EventKind.ERROR, failure)
+                except Exception as exc:
+                    failure = FailureEvidence(
+                        domain=FailureDomain.ENVIRONMENT,
+                        code="environment_release_failed",
+                        message=str(exc),
+                        retriable=True,
+                        details={"exception_type": type(exc).__name__},
+                    )
+                    # Release is cleanup. Preserve the primary episode outcome and
+                    # retain this as a secondary incident that blocks training.
+                    trajectory.incidents.append(failure)
+                    recorder.record(EventKind.ERROR, failure)
+
+        if trajectory.termination is None:
+            failure = FailureEvidence(
+                domain=FailureDomain.RUNTIME,
+                code="termination_missing",
+                message="Episode ended without a primary termination outcome",
+                retriable=False,
+            )
+            self._record_failure(
+                trajectory,
+                recorder,
+                failure,
+                termination_kind=TerminationKind.SYSTEM_FAILURE,
+            )
+
+        trajectory.health_summary = self._summarize_health(trajectory)
+        trajectory.artifact_integrity = recorder.verify_artifacts(
+            trajectory.artifact_manifest.artifacts
+        )
+        trajectory.trainability = decide_trainability(trajectory)
+        trajectory.finalized_at = utc_now().astimezone(timezone.utc)
+        recorder.record(
+            EventKind.EPISODE_TERMINATED,
+            {"termination": trajectory.termination},
+        )
+        recorder.record(
+            EventKind.TRAINABILITY_DECIDED,
+            {"decision": trajectory.trainability},
+        )
+        recorder.finalize(trajectory)
+
+        if cancellation is not None:
+            raise cancellation
+        return trajectory
+
+    async def _run_verifier(
+        self,
+        trajectory: CUATrajectory,
+        recorder: EventRecorder,
+        task: TaskSpec,
+        handle: object,
+    ) -> None:
+        try:
+            trajectory.reward = await self.verifier.evaluate(task, handle)
+        except Exception as exc:
+            failure = FailureEvidence(
+                domain=FailureDomain.VERIFIER,
+                code="verifier_exception",
+                message=str(exc),
+                retriable=True,
+                details={"exception_type": type(exc).__name__},
+            )
+            trajectory.reward = RewardResult(
+                execution_valid=False,
+                score=None,
+                outcome=RewardOutcome.UNKNOWN,
+                verifier_id=type(self.verifier).__name__,
+                verifier_version="unknown",
+                failure=failure,
+            )
+            trajectory.incidents.append(failure)
+            recorder.record(EventKind.ERROR, failure)
+            if trajectory.termination is None or trajectory.termination.kind not in {
+                TerminationKind.POLICY_FAILURE,
+                TerminationKind.CANCELLED,
+            }:
+                trajectory.termination = Termination(
+                    kind=TerminationKind.SYSTEM_FAILURE,
+                    reason=failure.code,
+                    step_id=max(len(trajectory.steps) - 1, 0),
+                    failure=failure,
+                )
+        recorder.record(EventKind.VERIFIER_RAN, {"reward": trajectory.reward})
+
+        if (
+            trajectory.reward is not None
+            and trajectory.reward.execution_valid
+            and trajectory.reward.outcome == RewardOutcome.SUCCESS
+            and trajectory.termination is not None
+            and trajectory.termination.kind
+            not in {
+                TerminationKind.SYSTEM_FAILURE,
+                TerminationKind.POLICY_FAILURE,
+                TerminationKind.CANCELLED,
+            }
+        ):
+            trajectory.termination = Termination(
+                kind=TerminationKind.SUCCESS,
+                reason="verifier returned an explicit success outcome",
+                step_id=max(len(trajectory.steps) - 1, 0),
+            )
+
+    async def _capture_final_health(
+        self,
+        trajectory: CUATrajectory,
+        recorder: EventRecorder,
+        handle: object,
+    ) -> None:
+        try:
+            trajectory.final_health = await self.environment.health(handle)
+        except Exception as exc:
+            failure = FailureEvidence(
+                domain=FailureDomain.ENVIRONMENT,
+                code="final_health_check_failed",
+                message=str(exc),
+                retriable=True,
+                details={"exception_type": type(exc).__name__},
+            )
+            trajectory.final_health = HealthReport(
+                status=HealthStatus.UNKNOWN,
+                evidence=[
+                    HealthEvidence(
+                        probe="final_health",
+                        ok=False,
+                        message=str(exc),
+                    )
+                ],
+            )
+            trajectory.incidents.append(failure)
+            recorder.record(EventKind.ERROR, failure)
+            if trajectory.termination is None or trajectory.termination.kind not in {
+                TerminationKind.POLICY_FAILURE,
+                TerminationKind.CANCELLED,
+            }:
+                trajectory.termination = Termination(
+                    kind=TerminationKind.SYSTEM_FAILURE,
+                    reason=failure.code,
+                    step_id=max(len(trajectory.steps) - 1, 0) if trajectory.steps else None,
+                    failure=failure,
+                )
+        recorder.record(
+            EventKind.HEALTH_CHECKED,
+            {"phase": "final", "report": trajectory.final_health},
+        )
+
+        if (
+            trajectory.final_health is not None
+            and not trajectory.final_health.is_healthy
+            and trajectory.termination is not None
+            and trajectory.termination.kind
+            not in {
+                TerminationKind.SYSTEM_FAILURE,
+                TerminationKind.POLICY_FAILURE,
+                TerminationKind.CANCELLED,
+            }
+        ):
+            failure = FailureEvidence(
+                domain=FailureDomain.ENVIRONMENT,
+                code="final_health_unhealthy",
+                message="Environment failed the final health check",
+                retriable=True,
+                details={"status": trajectory.final_health.status.value},
+            )
+            trajectory.incidents.append(failure)
             trajectory.termination = Termination(
                 kind=TerminationKind.SYSTEM_FAILURE,
                 reason=failure.code,
@@ -156,34 +357,60 @@ class EpisodeRunner:
                 failure=failure,
             )
             recorder.record(EventKind.ERROR, failure)
-        finally:
-            if handle is not None:
-                try:
-                    await self.environment.release(handle)
-                except Exception as exc:
-                    failure = FailureEvidence(
-                        domain=FailureDomain.ENVIRONMENT,
-                        code="environment_release_failed",
-                        message=str(exc),
-                        retriable=True,
-                    )
-                    recorder.record(EventKind.ERROR, failure)
-                    if trajectory.termination is None or (
-                        trajectory.termination.kind != TerminationKind.SYSTEM_FAILURE
-                    ):
-                        trajectory.termination = Termination(
-                            kind=TerminationKind.SYSTEM_FAILURE,
-                            reason=failure.code,
-                            failure=failure,
-                        )
 
-        trajectory.system_health = last_health or HealthReport(status=HealthStatus.UNKNOWN)
-        trajectory.trainability = decide_trainability(trajectory)
-        trajectory.finalized_at = utc_now().astimezone(timezone.utc)
-        recorder.record(EventKind.EPISODE_TERMINATED, trajectory.termination)
-        recorder.record(EventKind.TRAINABILITY_DECIDED, trajectory.trainability)
-        recorder.finalize(trajectory)
-        return trajectory
+    @staticmethod
+    def _summarize_health(trajectory: CUATrajectory) -> HealthSummary:
+        reports = [
+            report
+            for report in (
+                trajectory.preflight_health,
+                *(
+                    report
+                    for step in trajectory.steps
+                    for report in (step.health_before, step.health_after)
+                ),
+                trajectory.final_health,
+            )
+            if report is not None
+        ]
+        non_healthy = [
+            report.status
+            for report in reports
+            if report.status != HealthStatus.HEALTHY
+        ]
+        return HealthSummary(
+            reports_checked=len(reports),
+            all_required_checks_healthy=bool(reports) and not non_healthy,
+            preflight_status=(
+                trajectory.preflight_health.status
+                if trajectory.preflight_health is not None
+                else None
+            ),
+            final_status=(
+                trajectory.final_health.status
+                if trajectory.final_health is not None
+                else None
+            ),
+            non_healthy_statuses=non_healthy,
+        )
+
+    @staticmethod
+    def _record_failure(
+        trajectory: CUATrajectory,
+        recorder: EventRecorder,
+        failure: FailureEvidence,
+        *,
+        termination_kind: TerminationKind,
+        step_id: int | None = None,
+    ) -> None:
+        trajectory.incidents.append(failure)
+        trajectory.termination = Termination(
+            kind=termination_kind,
+            reason=failure.code,
+            step_id=step_id,
+            failure=failure,
+        )
+        recorder.record(EventKind.ERROR, failure)
 
     async def _run_steps(
         self,
@@ -195,18 +422,58 @@ class EpisodeRunner:
             capture_started = time.perf_counter()
             observation = await self.environment.observe(handle)
             capture_ms = (time.perf_counter() - capture_started) * 1000
-            recorder.record(EventKind.OBSERVATION_CAPTURED, observation)
             if all(
                 existing.sha256 != observation.screenshot.sha256
                 for existing in trajectory.artifact_manifest.artifacts
             ):
                 trajectory.artifact_manifest.artifacts.append(observation.screenshot)
 
-            health_before = await self.environment.health(handle)
+            health_failure: FailureEvidence | None = None
+            try:
+                health_before = await self.environment.health(handle)
+            except Exception as exc:
+                health_failure = FailureEvidence(
+                    domain=FailureDomain.ENVIRONMENT,
+                    code="before_action_health_check_failed",
+                    message=str(exc),
+                    retriable=True,
+                    details={"exception_type": type(exc).__name__},
+                )
+                health_before = HealthReport(
+                    status=HealthStatus.UNKNOWN,
+                    evidence=[
+                        HealthEvidence(
+                            probe="before_action_health",
+                            ok=False,
+                            message=str(exc),
+                        )
+                    ],
+                )
             recorder.record(
                 EventKind.HEALTH_CHECKED,
                 {"phase": "before_action", "step_id": step_id, "report": health_before},
             )
+            step = StepTrace(
+                step_id=step_id,
+                observation=observation,
+                health_before=health_before,
+                timing=StepTiming(capture_ms=capture_ms),
+            )
+            trajectory.steps.append(step)
+            recorder.record(
+                EventKind.OBSERVATION_CAPTURED,
+                {"step_id": step_id, "observation": observation},
+            )
+            if health_failure is not None:
+                step.failure = health_failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    health_failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
             if not health_before.is_healthy:
                 failure = FailureEvidence(
                     domain=FailureDomain.ENVIRONMENT,
@@ -214,33 +481,52 @@ class EpisodeRunner:
                     message="Environment was unhealthy before policy execution",
                     retriable=True,
                 )
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SYSTEM_FAILURE,
-                    reason=failure.code,
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
                     step_id=step_id,
-                    failure=failure,
                 )
-                recorder.record(EventKind.ERROR, failure)
                 return
-            request = self.prompt_builder.build(
-                task=trajectory.task,
-                observation=observation,
-                history=trajectory.steps,
-            )
-            recorder.record(EventKind.POLICY_REQUESTED, request)
-            step = StepTrace(
-                step_id=step_id,
-                observation=observation,
-                policy_request=request,
-                health_before=health_before,
-                timing=StepTiming(capture_ms=capture_ms),
+
+            try:
+                request = self.prompt_builder.build(
+                    task=trajectory.task,
+                    observation=observation,
+                    history=trajectory.steps[:-1],
+                )
+            except Exception as exc:
+                failure = FailureEvidence(
+                    domain=FailureDomain.RUNTIME,
+                    code="prompt_builder_exception",
+                    message=str(exc),
+                    retriable=True,
+                    details={"exception_type": type(exc).__name__},
+                )
+                step.failure = failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
+            step.policy_request = request
+            recorder.record(
+                EventKind.POLICY_REQUESTED,
+                {"step_id": step_id, "request": request},
             )
 
             try:
                 response = await self.policy_backend.generate(request)
                 step.policy_response = response
                 step.timing.model_ms = response.latency_ms
-                recorder.record(EventKind.POLICY_RESPONDED, response)
+                recorder.record(
+                    EventKind.POLICY_RESPONDED,
+                    {"step_id": step_id, "response": response},
+                )
             except Exception as exc:
                 failure = FailureEvidence(
                     domain=FailureDomain.MODEL_SERVICE,
@@ -250,14 +536,13 @@ class EpisodeRunner:
                     details={"exception_type": type(exc).__name__},
                 )
                 step.failure = failure
-                trajectory.steps.append(step)
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SYSTEM_FAILURE,
-                    reason=failure.code,
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
                     step_id=step_id,
-                    failure=failure,
                 )
-                recorder.record(EventKind.ERROR, failure)
                 return
 
             parse_started = time.perf_counter()
@@ -265,8 +550,11 @@ class EpisodeRunner:
                 action = self.action_parser.parse(response, observation)
                 step.parsed_action = action
                 step.timing.parse_ms = (time.perf_counter() - parse_started) * 1000
-                recorder.record(EventKind.ACTION_PARSED, action)
-            except Exception as exc:
+                recorder.record(
+                    EventKind.ACTION_PARSED,
+                    {"step_id": step_id, "action": action},
+                )
+            except PolicyOutputError as exc:
                 failure = FailureEvidence(
                     domain=FailureDomain.POLICY,
                     code="invalid_action_output",
@@ -276,14 +564,31 @@ class EpisodeRunner:
                 )
                 step.failure = failure
                 step.timing.parse_ms = (time.perf_counter() - parse_started) * 1000
-                trajectory.steps.append(step)
-                trajectory.termination = Termination(
-                    kind=TerminationKind.POLICY_FAILURE,
-                    reason=failure.code,
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.POLICY_FAILURE,
                     step_id=step_id,
-                    failure=failure,
                 )
-                recorder.record(EventKind.ERROR, failure)
+                return
+            except Exception as exc:
+                failure = FailureEvidence(
+                    domain=FailureDomain.PARSER,
+                    code="action_parser_exception",
+                    message=str(exc),
+                    retriable=True,
+                    details={"exception_type": type(exc).__name__},
+                )
+                step.failure = failure
+                step.timing.parse_ms = (time.perf_counter() - parse_started) * 1000
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
                 return
 
             try:
@@ -297,26 +602,75 @@ class EpisodeRunner:
                     details={"exception_type": type(exc).__name__},
                 )
                 step.failure = failure
-                trajectory.steps.append(step)
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SYSTEM_FAILURE,
-                    reason=failure.code,
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
                     step_id=step_id,
-                    failure=failure,
                 )
-                recorder.record(EventKind.ERROR, failure)
                 return
             step.execution = execution
             step.timing.execute_ms = execution.latency_ms
-            recorder.record(EventKind.ACTION_EXECUTED, execution)
-            health_after = await self.environment.health(handle)
+            recorder.record(
+                EventKind.ACTION_EXECUTED,
+                {"step_id": step_id, "execution": execution},
+            )
+
+            if not execution.accepted or execution.failure is not None:
+                failure = execution.failure or FailureEvidence(
+                    domain=FailureDomain.EXECUTOR,
+                    code="action_execution_rejected",
+                    message="Environment rejected the action without failure evidence",
+                    retriable=True,
+                )
+                step.failure = failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
+
+            health_after_failure: FailureEvidence | None = None
+            try:
+                health_after = await self.environment.health(handle)
+            except Exception as exc:
+                health_after_failure = FailureEvidence(
+                    domain=FailureDomain.ENVIRONMENT,
+                    code="after_action_health_check_failed",
+                    message=str(exc),
+                    retriable=True,
+                    details={"exception_type": type(exc).__name__},
+                )
+                health_after = HealthReport(
+                    status=HealthStatus.UNKNOWN,
+                    evidence=[
+                        HealthEvidence(
+                            probe="after_action_health",
+                            ok=False,
+                            message=str(exc),
+                        )
+                    ],
+                )
             step.health_after = health_after
             recorder.record(
                 EventKind.HEALTH_CHECKED,
                 {"phase": "after_action", "step_id": step_id, "report": health_after},
             )
-            trajectory.steps.append(step)
 
+            if health_after_failure is not None:
+                step.failure = health_after_failure
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    health_after_failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
+                    step_id=step_id,
+                )
+                return
             if not health_after.is_healthy:
                 failure = FailureEvidence(
                     domain=FailureDomain.ENVIRONMENT,
@@ -324,19 +678,12 @@ class EpisodeRunner:
                     message="Environment became unhealthy after action execution",
                     retriable=True,
                 )
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SYSTEM_FAILURE,
-                    reason=failure.code,
+                self._record_failure(
+                    trajectory,
+                    recorder,
+                    failure,
+                    termination_kind=TerminationKind.SYSTEM_FAILURE,
                     step_id=step_id,
-                    failure=failure,
-                )
-                return
-            if execution.failure is not None:
-                trajectory.termination = Termination(
-                    kind=TerminationKind.SYSTEM_FAILURE,
-                    reason=execution.failure.code,
-                    step_id=step_id,
-                    failure=execution.failure,
                 )
                 return
             if isinstance(action, Finish):

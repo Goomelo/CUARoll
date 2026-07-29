@@ -18,6 +18,7 @@ from cuaroll.schema.action import (
 )
 from cuaroll.schema.event import EventEnvelope, EventKind
 from cuaroll.schema.trajectory import (
+    ArtifactIntegrityReport,
     ArtifactManifest,
     ArtifactRef,
     CUATrajectory,
@@ -28,10 +29,13 @@ from cuaroll.schema.trajectory import (
     HealthEvidence,
     HealthReport,
     HealthStatus,
+    HealthSummary,
     Observation,
     PolicyRequest,
     PolicyResponse,
     PolicySpec,
+    PurposeAdmission,
+    RewardOutcome,
     RewardResult,
     StepTiming,
     StepTrace,
@@ -46,6 +50,7 @@ from cuaroll.schema.trajectory import (
 __all__ = [
     "Action",
     "ArtifactManifest",
+    "ArtifactIntegrityReport",
     "ArtifactRef",
     "CUATrajectory",
     "Click",
@@ -62,6 +67,7 @@ __all__ = [
     "Finish",
     "HealthEvidence",
     "HealthReport",
+    "HealthSummary",
     "HealthStatus",
     "Hotkey",
     "KeyPress",
@@ -72,6 +78,7 @@ __all__ = [
     "PolicyResponse",
     "PolicySpec",
     "RewardResult",
+    "RewardOutcome",
     "Scroll",
     "StepTiming",
     "StepTrace",
@@ -79,6 +86,7 @@ __all__ = [
     "Termination",
     "TerminationKind",
     "TokenUsage",
+    "PurposeAdmission",
     "TrainabilityDecision",
     "TrainingPurpose",
     "TypeText",

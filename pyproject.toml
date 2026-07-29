@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "cuaroll"
 version = "0.1.0"
-description = "Reliable, replayable, and observable trajectories for computer-use agents."
+description = "Evidence-aware trajectory contracts and admission checks for computer-use agents."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from cuaroll.schema import RewardResult, TaskSpec
+from cuaroll.schema import RewardOutcome, RewardResult, TaskSpec
 
 
 class OfflineVerifier:
@@ -13,6 +13,7 @@ class OfflineVerifier:
         return RewardResult(
             execution_valid=True,
             score=None,
+            outcome=RewardOutcome.UNKNOWN,
             components={"mode": "offline_grounding", "has_ground_truth": False},
             verifier_id="offline-noop",
             verifier_version="0.1",
