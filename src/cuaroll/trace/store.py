@@ -77,20 +77,22 @@ def _exclusive_file_lock(path: Path) -> Iterator[None]:
         if os.name == "nt":  # pragma: no cover - exercised on Windows
             import msvcrt
 
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            lock_api: Any = msvcrt
+            lock_api.locking(handle.fileno(), lock_api.LK_LOCK, 1)
             try:
                 yield
             finally:
                 handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                lock_api.locking(handle.fileno(), lock_api.LK_UNLCK, 1)
         else:  # pragma: no cover - exercised in Linux CI
             import fcntl
 
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)  # type: ignore[attr-defined]
+            lock_api = fcntl
+            lock_api.flock(handle.fileno(), lock_api.LOCK_EX)
             try:
                 yield
             finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
+                lock_api.flock(handle.fileno(), lock_api.LOCK_UN)
 
 
 class LocalArtifactStore:
